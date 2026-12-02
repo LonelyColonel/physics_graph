@@ -3,36 +3,35 @@ id: newton_lagrange_equivalence
 title: Связь ньютоновского и лагранжева описаний
 relation_type: equivalence
 sources:
-  - mechanics.newton_second_law
-  - mechanics.lagrangian
-  - mechanics.configuration
+- mechanics.newton_second_law
+- mechanics.natural_lagrangian
+- mechanics.configuration
 targets:
-  - mechanics.euler_lagrange
+- mechanics.euler_lagrange
 conditions:
-  - Голономные связи и независимые обобщённые координаты
-  - Консервативные силы, допускающие потенциал V
-  - Лагранжиан естественного вида L = T - V
-  - Инерциальная система отсчёта
+- Идеальные голономные связи и независимые координаты
+- Потенциальные активные силы
+- Постоянные массы, инерциальная система
 ---
 
-## Содержание связи
+## Вывод: Ньютон → Лагранж
 
-Для широкого класса механических систем уравнения Эйлера — Лагранжа с лагранжианом
+Пусть \(\mathbf r_a=\mathbf r_a(q,t)\), \(T=\sum_a m_a v_a^2/2\). Умножаем уравнения Ньютона на \(\partial\mathbf r_a/\partial q_i\) и суммируем по частицам. Реакции идеальных связей не дают виртуальной работы:
 
 \[
-L=T-V
+\sum_a m_a\dot{\mathbf v}_a\cdot\frac{\partial\mathbf r_a}{\partial q_i}=Q_i.
 \]
 
-эквивалентны уравнениям Ньютона, записанным в обобщённых координатах.
+Используем тождества \(\partial\mathbf v_a/\partial\dot q_i=\partial\mathbf r_a/\partial q_i\) и \(\partial\mathbf v_a/\partial q_i=d(\partial\mathbf r_a/\partial q_i)/dt\). Тогда
 
-## Идея перехода
+\[
+\frac{d}{dt}\frac{\partial T}{\partial\dot q_i}-\frac{\partial T}{\partial q_i}=\sum_a m_a\dot{\mathbf v}_a\cdot\frac{\partial\mathbf r_a}{\partial q_i}.
+\]
 
-1. Выражаем положение частиц через обобщённые координаты \(q_i\).
-2. Записываем кинетическую энергию \(T(q,\dot q,t)\).
-3. Представляем консервативные силы через потенциальную энергию \(V(q,t)\).
-4. Подставляем \(L=T-V\) в уравнения Эйлера — Лагранжа.
-5. Используем правило дифференцирования сложных функций и принцип виртуальных перемещений.
+Для потенциальных сил \(Q_i=-\partial V/\partial q_i\). Подставляя \(L=T-V\), получаем
 
-## Важное уточнение
+\[
+\frac{d}{dt}\frac{\partial L}{\partial\dot q_i}-\frac{\partial L}{\partial q_i}=0.
+\]
 
-Это не безусловная эквивалентность любых ньютоновских и лагранжевых систем. Условия на силы, связи и координаты существенны. Полный вывод следует раскрыть для выбранного класса систем.
+Обратное направление записано отдельным выводом. При наличии связей уравнения определяют движение, но не явно реакции связей.

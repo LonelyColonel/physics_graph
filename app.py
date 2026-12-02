@@ -5,8 +5,9 @@ from threading import Timer
 
 from flask import Flask, jsonify, render_template, request
 
-from physics_graph.compiler import compile_graph
-from physics_graph.storage import (
+from physics_graph.physics_graph.compiler import compile_graph
+from physics_graph.physics_graph.render import render_markdown
+from physics_graph.physics_graph.storage import (
     delete_item,
     get_item,
     load_items,
@@ -37,6 +38,7 @@ def api_get_item(kind: str, item_id: str):
         return jsonify({"error": str(exc)}), 400
     if item is None:
         return jsonify({"error": "Объект не найден"}), 404
+    item["html"] = render_markdown(item["body"])
     return jsonify(item)
 
 
@@ -45,6 +47,9 @@ def api_save_item(kind: str):
     payload = request.get_json(silent=True) or {}
     try:
         cleaned = validate_payload(kind, payload)
+        existing = get_item(kind, cleaned["id"])
+        if payload.get("create_only") and existing is not None:
+            raise ValueError("Такой ID уже существует. Откройте объект для редактирования.")
         saved = save_item(kind, cleaned)
         return jsonify(saved)
     except ValueError as exc:

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Physics Graph</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script>
+    window.MathJax = { tex: {inlineMath: [['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']]}, svg: {fontCache: 'none'}, startup: {typeset: false}, options: {ignoreHtmlClass: 'tex2jax_ignore', processHtmlClass: 'math'} };
+  </script>
+  <script defer src="/static/vendor/mathjax.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-mark">PG</div>
+    <div class="brand-copy">
+      <strong>Physics Graph</strong>
+      <span>локальная база физических знаний · v0.2</span>
+    </div>
+    <div class="topbar-right">
+      <span class="local-pill"><span></span> локально</span>
+      <button class="button button-quiet" id="reloadGraph">Обновить граф</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-heading">
+          <h2>Карта знаний</h2>
+          <span class="tiny-label">КОМПИЛЯТОР</span>
+        </div>
+        <p class="muted small">Граф строится из Markdown-файлов в папке <code>knowledge/</code>.</p>
+        <label class="field-label" for="searchInput">Поиск по графу</label>
+        <input id="searchInput" class="text-input" placeholder="Название или ID…">
+        <div class="button-row">
+          <button class="button button-primary" id="newNodeButton">+ Вершина</button>
+          <button class="button button-secondary" id="newRelationButton">+ Связь</button>
+        </div>
+        <label class="field-label" for="disciplineFilter">Дисциплина</label>
+        <select id="disciplineFilter" class="text-input"><option value="">Все дисциплины</option></select>
+        <label class="field-label" for="navMode">Навигация от выбранного объекта</label>
+        <select id="navMode" class="text-input"><option value="all">Весь граф</option><option value="incoming">Все предпосылки и выводы</option><option value="outgoing">Все следствия</option><option value="neighbors">Ближайшие связи</option></select>
+        <button class="button button-quiet full-width" id="resetView">Сбросить фильтры</button>
+        <button class="button button-quiet full-width" id="fitGraph">Вписать граф в экран</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading">
+          <h2>Сводка</h2>
+          <span class="tiny-label" id="compileStatus">ЗАГРУЗКА</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat"><strong id="nodeCount">—</strong><span>вершин</span></div>
+          <div class="stat"><strong id="relationCount">—</strong><span>связей</span></div>
+          <div class="stat"><strong id="cycleCount">—</strong><span>циклов</span></div>
+        </div>
+        <div id="validationReport" class="validation-report"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Легенда</h2>
+        <div class="legend-item"><span class="legend-shape shape-equation"></span> Формула / уравнение</div>
+        <div class="legend-item"><span class="legend-shape shape-definition"></span> Определение / понятие</div>
+        <div class="legend-item"><span class="legend-shape shape-theorem"></span> Теорема</div>
+        <div class="legend-item"><span class="legend-shape shape-postulate"></span> Постулат</div>
+        <div class="legend-item"><span class="legend-shape shape-relation"></span> Связь / вывод</div>
+        <p class="muted tiny">Стрелки показывают направление зависимости. Ромб — самостоятельный объект связи.</p>
+      </section>
+
+      <div class="sidebar-footer">
+        <span class="status-dot"></span>
+        <span>Данные хранятся на этом компьютере</span>
+      </div>
+    </aside>
+
+    <main class="graph-stage">
+      <div class="graph-toolbar">
+        <div>
+          <strong>Граф дисциплины</strong>
+          <span class="muted small">Нажми на вершину или ромб, чтобы открыть содержание</span>
+        </div>
+        <div class="graph-controls">
+          <button class="icon-button" id="zoomOut" title="Уменьшить">−</button>
+          <button class="icon-button" id="zoomIn" title="Увеличить">+</button>
+        </div>
+      </div>
+      <div id="cy"></div>
+      <div class="graph-hint">Колесо мыши — масштаб · Перетаскивание — перемещение · Нажатие — открыть объект</div>
+    </main>
+
+    <aside class="inspector">
+      <div class="inspector-tabs">
+        <button class="tab active" data-tab="details">Объект</button><button class="tab" id="wideReader" type="button" title="Расширить панель чтения">↔</button>
+        <button class="tab" data-tab="nodeEditor">Вершина</button>
+        <button class="tab" data-tab="relationEditor">Связь</button>
+      </div>
+
+      <section class="tab-content active" id="details">
+        <div id="emptyDetails" class="empty-state">
+          <div class="empty-icon">◇</div>
+          <h2>Выбери объект</h2>
+          <p>Нажми на вершину или ромб в графе, чтобы увидеть формулу, описание или вывод.</p>
+        </div>
+        <div id="itemDetails" hidden></div>
+      </section>
+
+      <section class="tab-content" id="nodeEditor">
+        <div class="editor-heading">
+          <div><span class="eyebrow">РЕДАКТОР</span><h2 id="nodeFormTitle">Новая вершина</h2></div>
+          <button class="text-button" id="clearNodeForm">Очистить</button>
+        </div>
+        <form id="nodeForm">
+          <label class="field-label" for="nodeId">ID <span class="required">*</span></label>
+          <input class="text-input" id="nodeId" required placeholder="mechanics.hamiltonian">
+          <p class="field-help">Уникальный ID: латиница, цифры, точка, дефис, подчёркивание.</p>
+
+          <label class="field-label" for="nodeTitle">Название <span class="required">*</span></label>
+          <input class="text-input" id="nodeTitle" required placeholder="Уравнения Гамильтона">
+
+          <label class="field-label" for="nodeType">Тип вершины</label>
+          <select class="text-input" id="nodeType">
+            <option value="definition">Определение</option>
+            <option value="postulate">Постулат</option>
+            <option value="equation">Уравнение / формула</option>
+            <option value="theorem">Теорема</option>
+            <option value="model">Модель</option>
+            <option value="approximation">Приближение</option>
+            <option value="method">Метод</option>
+            <option value="concept">Понятие</option>
+          </select>
+
+          <label class="field-label" for="nodeDiscipline">Дисциплина</label>
+          <input class="text-input" id="nodeDiscipline" value="classical_mechanics">
+
+          <label class="field-label" for="nodeTags">Теги</label>
+          <input class="text-input" id="nodeTags" placeholder="аналитическая механика, динамика">
+
+          <label class="field-label" for="nodeBody">Содержание <span class="muted">(Markdown + LaTeX)</span></label>
+          <textarea class="text-area tall" id="nodeBody" placeholder="## Формула&#10;&#10;\[ H = \sum_i p_i \dot q_i - L \]&#10;&#10;## Физический смысл&#10;..."></textarea>
+          <button class="button button-primary full-width" type="submit">Сохранить вершину</button>
+          <div class="form-message" id="nodeMessage"></div>
+        </form>
+      </section>
+
+      <section class="tab-content" id="relationEditor">
+        <div class="editor-heading">
+          <div><span class="eyebrow">РЕДАКТОР</span><h2 id="relationFormTitle">Новая связь</h2></div>
+          <button class="text-button" id="clearRelationForm">Очистить</button>
+        </div>
+        <form id="relationForm">
+          <label class="field-label" for="relationId">ID <span class="required">*</span></label>
+          <input class="text-input" id="relationId" required placeholder="action_to_euler_lagrange">
+
+          <label class="field-label" for="relationTitle">Название <span class="required">*</span></label>
+          <input class="text-input" id="relationTitle" required placeholder="Вывод уравнений Эйлера — Лагранжа">
+
+          <label class="field-label" for="relationType">Тип связи</label>
+          <select class="text-input" id="relationType">
+            <option value="derivation">Вывод</option>
+            <option value="equivalence">Эквивалентность</option>
+            <option value="limit">Предельный переход</option>
+            <option value="special_case">Частный случай</option>
+            <option value="construction">Построение / определение</option>
+            <option value="assumption">Допущение</option>
+            <option value="interpretation">Интерпретация</option>
+            <option value="application">Применение</option>
+          </select>
+
+          <label class="field-label" for="relationSources">Исходные вершины <span class="required">*</span></label>
+          <select class="text-input multi-select" id="relationSources" multiple required></select>
+          <p class="field-help">Можно выбрать несколько вершин: Ctrl (Windows/Linux) или Cmd (Mac).</p>
+
+          <label class="field-label" for="relationTargets">Результирующие вершины <span class="required">*</span></label>
+          <select class="text-input multi-select" id="relationTargets" multiple required></select>
+
+          <label class="field-label" for="relationConditions">Условия применимости</label>
+          <textarea class="text-area compact" id="relationConditions" placeholder="Одна предпосылка на строку"></textarea>
+
+          <label class="field-label" for="relationBody">Вывод / описание <span class="muted">(Markdown + LaTeX)</span></label>
+          <textarea class="text-area tall" id="relationBody" placeholder="## Вывод&#10;&#10;Записываем исходное выражение..."></textarea>
+          <button class="button button-primary full-width" type="submit">Сохранить связь</button>
+          <div class="form-message" id="relationMessage"></div>
+        </form>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

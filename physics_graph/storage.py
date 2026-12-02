@@ -45,6 +45,7 @@ def _parse_file(path: Path, kind: str) -> dict[str, Any]:
     body = raw[match.end():].strip()
     item = dict(metadata)
     item["body"] = body
+    item = validate_payload(kind, item)
     item["kind"] = kind
     item["source_file"] = str(path.relative_to(PROJECT_ROOT))
     return item
@@ -81,6 +82,8 @@ def _safe_id(value: Any) -> str:
 
 
 def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("Объект должен быть словарём")
     if kind not in {"node", "relation"}:
         raise ValueError("Неизвестный тип объекта")
 
@@ -100,8 +103,10 @@ def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         tags_value = payload.get("tags", [])
         if isinstance(tags_value, str):
             tags = [x.strip() for x in tags_value.split(",") if x.strip()]
-        else:
+        elif isinstance(tags_value, list):
             tags = [str(x).strip() for x in (tags_value or []) if str(x).strip()]
+        else:
+            raise ValueError("tags должен быть списком или строкой")
 
         return {
             "id": item_id,
@@ -119,7 +124,9 @@ def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     def clean_ids(values: Any) -> list[str]:
         if isinstance(values, str):
             values = [x.strip() for x in values.split(",") if x.strip()]
-        return list(dict.fromkeys(_safe_id(x) for x in (values or [])))
+        if not isinstance(values, list):
+            raise ValueError("sources и targets должны быть списками ID")
+        return list(dict.fromkeys(_safe_id(x) for x in values))
 
     sources = clean_ids(payload.get("sources", []))
     targets = clean_ids(payload.get("targets", []))
@@ -131,8 +138,10 @@ def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     conditions_value = payload.get("conditions", [])
     if isinstance(conditions_value, str):
         conditions = [x.strip() for x in conditions_value.splitlines() if x.strip()]
-    else:
+    elif isinstance(conditions_value, list):
         conditions = [str(x).strip() for x in (conditions_value or []) if str(x).strip()]
+    else:
+        raise ValueError("conditions должен быть списком или строкой")
 
     return {
         "id": item_id,
@@ -158,8 +167,13 @@ def _write_markdown(kind: str, item: dict[str, Any]) -> Path:
     ).strip()
 
     content = f"---\n{header}\n---\n\n{item.get('body', '').strip()}\n"
-    path = directory / f"{item['id']}.md"
-    path.write_text(content, encoding="utf-8")
+    existing = _find_path(kind, item["id"])
+    path = existing or directory / f"{item['id']}.md"
+    if existing is None and path.exists():
+        raise ValueError(f"Файл {path.name} уже существует, но содержит неверный или другой ID")
+    temp = path.with_suffix(".tmp")
+    temp.write_text(content, encoding="utf-8")
+    temp.replace(path)
     return path
 
 
@@ -171,18 +185,32 @@ def save_item(kind: str, item: dict[str, Any]) -> dict[str, Any]:
     return saved
 
 
+def _find_path(kind: str, item_id: str) -> Path | None:
+    directory = _directory(kind)
+    matches = []
+    for path in directory.rglob("*.md"):
+        try:
+            if _parse_file(path, kind)["id"] == item_id:
+                matches.append(path)
+        except Exception:
+            continue
+    if len(matches) > 1:
+        raise ValueError(f"Несколько файлов с ID {item_id}; исправьте дубликаты вручную")
+    return matches[0] if matches else None
+
+
 def get_item(kind: str, item_id: str) -> dict[str, Any] | None:
     item_id = _safe_id(item_id)
-    path = _directory(kind) / f"{item_id}.md"
-    if not path.exists():
+    path = _find_path(kind, item_id)
+    if path is None:
         return None
     return _parse_file(path, kind)
 
 
 def delete_item(kind: str, item_id: str) -> bool:
     item_id = _safe_id(item_id)
-    path = _directory(kind) / f"{item_id}.md"
-    if not path.exists():
+    path = _find_path(kind, item_id)
+    if path is None:
         return False
     path.unlink()
     return True

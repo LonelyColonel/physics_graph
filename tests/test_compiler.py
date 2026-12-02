@@ -1,6 +1,6 @@
 import unittest
 
-from physics_graph.compiler import compile_graph
+from physics_graph.physics_graph.compiler import compile_graph
 
 
 class CompilerTests(unittest.TestCase):
