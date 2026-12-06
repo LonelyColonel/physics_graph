@@ -5,9 +5,9 @@ from threading import Timer
 
 from flask import Flask, jsonify, render_template, request
 
-from physics_graph.physics_graph.compiler import compile_graph
-from physics_graph.physics_graph.render import render_markdown
-from physics_graph.physics_graph.storage import (
+from physics_graph.compiler import compile_graph
+from physics_graph.render import render_markdown
+from physics_graph.storage import (
     delete_item,
     get_item,
     load_items,
