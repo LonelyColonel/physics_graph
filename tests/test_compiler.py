@@ -50,6 +50,22 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(result["report"]["errors"], [])
         self.assertGreater(result["report"]["cycle_count_sample"], 0)
 
+    def test_logical_checks_distinguish_unstructured_derivation(self):
+        result = compile_graph(
+            [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}],
+            [{"id": "r", "title": "A to B", "relation_type": "derivation", "sources": ["a"], "targets": ["b"]}],
+        )
+        self.assertEqual(result["report"]["errors"], [])
+        self.assertEqual(result["report"]["logical_checks"][0]["code"], "unstructured_derivation")
+
+    def test_assumption_relation_without_assumptions_is_reported_as_warning(self):
+        result = compile_graph(
+            [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}],
+            [{"id": "r", "title": "A to B", "relation_type": "assumption", "sources": ["a"], "targets": ["b"]}],
+        )
+        checks = result["report"]["logical_checks"]
+        self.assertTrue(any(check["code"] == "missing_assumptions" for check in checks))
+
 
 if __name__ == "__main__":
     unittest.main()

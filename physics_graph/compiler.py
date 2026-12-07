@@ -14,6 +14,7 @@ def compile_graph(
     graph = nx.DiGraph()
     elements: list[dict[str, Any]] = []
     errors = list(storage_errors or [])
+    logical_checks: list[dict[str, Any]] = []
     node_ids = {str(node.get("id")) for node in nodes if node.get("id")}
 
     seen_node_ids: set[str] = set()
@@ -37,6 +38,7 @@ def compile_graph(
                 "object_id": node_id,
                 "type": str(node.get("type") or "concept"),
                 "discipline": str(node.get("discipline") or ""),
+                "reference_count": len(node.get("references") or []),
             }
         })
 
@@ -60,11 +62,39 @@ def compile_graph(
                 "kind": "relation",
                 "object_id": relation_id,
                 "relation_type": str(relation.get("relation_type") or "derivation"),
+                "logical_status": str(relation.get("logical_status") or "proposed"),
+                "step_count": len(relation.get("steps") or relation.get("derivation_steps") or []),
+                "assumption_count": len(relation.get("assumptions") or []),
+                "reference_count": len(relation.get("references") or []),
             }
         })
 
         sources = relation.get("sources") or []
         targets = relation.get("targets") or []
+
+        if relation.get("relation_type") in {"derivation", "construction", "limit", "special_case"} and not (
+            relation.get("steps") or relation.get("derivation_steps")
+        ):
+            logical_checks.append({
+                "relation_id": relation_id,
+                "code": "unstructured_derivation",
+                "level": "info",
+                "message": "Вывод записан свободным текстом без структурированных шагов.",
+            })
+        if relation.get("relation_type") == "assumption" and not relation.get("assumptions"):
+            logical_checks.append({
+                "relation_id": relation_id,
+                "code": "missing_assumptions",
+                "level": "warning",
+                "message": "Связь типа assumption не содержит явных предположений.",
+            })
+        if set(map(str, sources)) & set(map(str, targets)):
+            logical_checks.append({
+                "relation_id": relation_id,
+                "code": "source_target_overlap",
+                "level": "info",
+                "message": "Одна вершина указана и как предпосылка, и как результат. Проверьте, что это намеренный цикл.",
+            })
 
         if not sources:
             errors.append(f"Связь {relation_id}: не указаны исходные вершины")
@@ -117,6 +147,7 @@ def compile_graph(
             "node_count": len(nodes),
             "relation_count": len(relations),
             "errors": errors,
+            "logical_checks": logical_checks,
             "isolated_nodes": isolated,
             "cycle_count_sample": len(cycles),
             "cycles_truncated": len(cycles) == 50,

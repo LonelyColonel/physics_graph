@@ -1,21 +1,36 @@
 from __future__ import annotations
 
+import mimetypes
 import webbrowser
 from threading import Timer
 
 from flask import Flask, jsonify, render_template, request
 
-from physics_graph.compiler import compile_graph
-from physics_graph.render import render_markdown
-from physics_graph.storage import (
-    delete_item,
-    get_item,
-    load_items,
-    save_item,
-    validate_payload,
-)
+mimetypes.add_type("text/javascript", ".mjs")
+
+try:
+    # Supports the nested package layout used by some existing checkouts.
+    from physics_graph.physics_graph.compiler import compile_graph
+    from physics_graph.physics_graph.render import render_markdown
+    from physics_graph.physics_graph.storage import (
+        create_graph, delete_item, get_item, list_graphs,
+        load_items, load_layout, reset_layout, save_item, save_layout,
+        validate_payload,
+    )
+except ModuleNotFoundError:
+    from physics_graph.compiler import compile_graph
+    from physics_graph.render import render_markdown
+    from physics_graph.storage import (
+        create_graph, delete_item, get_item, list_graphs,
+        load_items, load_layout, reset_layout, save_item, save_layout,
+        validate_payload,
+    )
 
 app = Flask(__name__)
+
+
+def _requested_graph_id() -> str:
+    return request.args.get("graph_id", "main")
 
 
 @app.get("/")
@@ -23,17 +38,64 @@ def index():
     return render_template("index.html")
 
 
+@app.get("/api/graphs")
+def api_graphs():
+    return jsonify(list_graphs())
+
+
+@app.post("/api/graphs")
+def api_create_graph():
+    payload = request.get_json(silent=True) or {}
+    try:
+        graph = create_graph(payload.get("id"), payload.get("name"))
+        return jsonify(graph), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @app.get("/api/graph")
 def api_graph():
-    nodes, relations, storage_errors = load_items()
-    compiled = compile_graph(nodes, relations, storage_errors)
-    return jsonify(compiled)
+    try:
+        graph_id = _requested_graph_id()
+        nodes, relations, storage_errors = load_items(graph_id)
+        compiled = compile_graph(nodes, relations, storage_errors)
+        compiled["graph_id"] = graph_id
+        return jsonify(compiled)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+
+@app.get("/api/layout")
+def api_layout():
+    try:
+        return jsonify(load_layout(_requested_graph_id()))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+
+@app.post("/api/layout")
+def api_save_layout():
+    try:
+        layout = save_layout(_requested_graph_id(), request.get_json(silent=True) or {})
+        return jsonify(layout)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.delete("/api/layout")
+def api_reset_layout():
+    try:
+        reset_layout(_requested_graph_id())
+        return jsonify({"version": 1, "nodes": {}})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
 
 
 @app.get("/api/item/<kind>/<path:item_id>")
 def api_get_item(kind: str, item_id: str):
     try:
-        item = get_item(kind, item_id)
+        graph_id = _requested_graph_id()
+        item = get_item(kind, item_id, graph_id)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     if item is None:
@@ -46,11 +108,12 @@ def api_get_item(kind: str, item_id: str):
 def api_save_item(kind: str):
     payload = request.get_json(silent=True) or {}
     try:
+        graph_id = _requested_graph_id()
         cleaned = validate_payload(kind, payload)
-        existing = get_item(kind, cleaned["id"])
+        existing = get_item(kind, cleaned["id"], graph_id)
         if payload.get("create_only") and existing is not None:
             raise ValueError("Такой ID уже существует. Откройте объект для редактирования.")
-        saved = save_item(kind, cleaned)
+        saved = save_item(kind, cleaned, graph_id)
         return jsonify(saved)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -59,7 +122,8 @@ def api_save_item(kind: str):
 @app.delete("/api/item/<kind>/<path:item_id>")
 def api_delete_item(kind: str, item_id: str):
     try:
-        deleted = delete_item(kind, item_id)
+        graph_id = _requested_graph_id()
+        deleted = delete_item(kind, item_id, graph_id)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     if not deleted:

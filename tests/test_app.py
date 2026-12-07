@@ -1,0 +1,73 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from app import app
+from physics_graph import storage
+
+
+class LayoutApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.old_values = {
+            name: getattr(storage, name)
+            for name in ("PROJECT_ROOT", "KNOWLEDGE_DIR", "NODES_DIR", "RELATIONS_DIR", "GRAPHS_DIR")
+        }
+        storage.PROJECT_ROOT = root
+        storage.KNOWLEDGE_DIR = root / "knowledge"
+        storage.NODES_DIR = storage.KNOWLEDGE_DIR / "nodes"
+        storage.RELATIONS_DIR = storage.KNOWLEDGE_DIR / "relations"
+        storage.GRAPHS_DIR = storage.KNOWLEDGE_DIR / "graphs"
+        self.client = app.test_client()
+
+    def tearDown(self):
+        for name, value in self.old_values.items():
+            setattr(storage, name, value)
+        self.temp.cleanup()
+
+    def test_layout_api_round_trip(self):
+        response = self.client.get("/api/layout")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["nodes"], {})
+
+        response = self.client.post(
+            "/api/layout",
+            json={"nodes": {"n:a": {"x": 4, "y": -3, "locked": True}}},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["nodes"]["n:a"]["locked"], True)
+        self.assertEqual(self.client.get("/api/layout").json["nodes"]["n:a"]["x"], 4)
+
+        response = self.client.delete("/api/layout")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["nodes"], {})
+
+    def test_unknown_graph_layout_is_404(self):
+        response = self.client.get("/api/layout?graph_id=missing")
+        self.assertEqual(response.status_code, 404)
+
+    def test_structured_fields_are_available_through_api(self):
+        self.client.post("/api/item/node", json={"id": "a", "title": "A"})
+        self.client.post("/api/item/node", json={"id": "b", "title": "B"})
+        response = self.client.post(
+            "/api/item/relation",
+            json={
+                "id": "structured",
+                "title": "A to B",
+                "sources": ["a"],
+                "targets": ["b"],
+                "steps": ["Подстановка"],
+                "assumptions": ["Изолированная система"],
+                "references": [{"title": "Источник", "locator": "§1"}],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        item = self.client.get("/api/item/relation/structured").json
+        self.assertEqual(item["steps"][0]["body"], "Подстановка")
+        self.assertEqual(item["assumptions"][0]["kind"], "physical")
+        self.assertEqual(item["references"][0]["locator"], "§1")
+
+
+if __name__ == "__main__":
+    unittest.main()
