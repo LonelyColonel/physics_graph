@@ -92,6 +92,27 @@ class GraphStorageTests(unittest.TestCase):
         storage.save_layout("main", {"nodes": {"ok": {"x": 1, "y": 2}, "bad": {"x": "x", "y": 2}}})
         self.assertEqual(list(storage.load_layout("main")["nodes"]), ["ok"])
 
+    def test_named_layouts_are_independent_and_legacy_default_survives(self):
+        storage.create_graph("other", "Other")
+        a = {"nodes": {"n:a": {"x": 1.25, "y": -2, "locked": True}}}
+        b = {"nodes": {"n:a": {"x": 9, "y": 8, "locked": False}}}
+        storage.save_layout("main", a)
+        storage.save_layout("main", b, "study")
+        storage.save_layout("other", a, "study")
+        self.assertEqual(storage.list_layouts("main"), ["default", "study"])
+        self.assertEqual(storage.load_layout("main")["nodes"], a["nodes"])
+        self.assertEqual(storage.load_layout("main", "study")["nodes"], b["nodes"])
+        self.assertEqual(storage.load_layout("other", "study")["nodes"], a["nodes"])
+        storage.reset_layout("main", "study")
+        self.assertEqual(storage.list_layouts("main"), ["default"])
+        self.assertEqual(storage.load_layout("main")["nodes"], a["nodes"])
+
+    def test_layout_names_and_nonfinite_positions(self):
+        with self.assertRaises(ValueError):
+            storage.load_layout("main", "../bad")
+        storage.save_layout("main", {"nodes": {"bad": {"x": float("inf"), "y": 2}}})
+        self.assertEqual(storage.load_layout("main")["nodes"], {})
+
     def test_structured_relation_fields_round_trip(self):
         relation = {
             "id": "structured",

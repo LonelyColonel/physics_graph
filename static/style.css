@@ -255,3 +255,10 @@ body.reader-active {overflow:hidden;}
   margin: 5px 0 0;
   padding-left: 20px;
 }
+
+/* v0.4.1: structured derivations share the document typography. */
+.structured-step { border-left: 2px solid #536e9e; padding: 3px 12px; margin: 14px 0; overflow-wrap: anywhere; }
+.structured-step h3 { margin: 5px 0 8px; }
+.structured-step mjx-container[display="true"], .structured-group mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+.structured-summary { overflow-wrap: anywhere; }
+.structured-group li { margin-bottom: 8px; }

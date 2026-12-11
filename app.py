@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import mimetypes
+from pathlib import Path
 import webbrowser
 from threading import Timer
 
@@ -14,7 +16,7 @@ try:
     from physics_graph.physics_graph.render import render_markdown
     from physics_graph.physics_graph.storage import (
         create_graph, delete_item, get_item, list_graphs,
-        load_items, load_layout, reset_layout, save_item, save_layout,
+        load_items, list_layouts, load_layout, reset_layout, save_item, save_layout,
         validate_payload,
     )
 except ModuleNotFoundError:
@@ -22,7 +24,7 @@ except ModuleNotFoundError:
     from physics_graph.render import render_markdown
     from physics_graph.storage import (
         create_graph, delete_item, get_item, list_graphs,
-        load_items, load_layout, reset_layout, save_item, save_layout,
+        load_items, list_layouts, load_layout, reset_layout, save_item, save_layout,
         validate_payload,
     )
 
@@ -60,15 +62,28 @@ def api_graph():
         nodes, relations, storage_errors = load_items(graph_id)
         compiled = compile_graph(nodes, relations, storage_errors)
         compiled["graph_id"] = graph_id
+        compiled["workspace_id"] = hashlib.sha256(str(Path(__file__).resolve().parent).encode("utf-8")).hexdigest()[:20]
         return jsonify(compiled)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
 
 
+@app.get("/api/layouts")
+def api_layouts():
+    try:
+        return jsonify(list_layouts(_requested_graph_id()))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+
+def _requested_layout():
+    return request.args.get("name", "default")
+
+
 @app.get("/api/layout")
 def api_layout():
     try:
-        return jsonify(load_layout(_requested_graph_id()))
+        return jsonify(load_layout(_requested_graph_id(), _requested_layout()))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
 
@@ -76,7 +91,7 @@ def api_layout():
 @app.post("/api/layout")
 def api_save_layout():
     try:
-        layout = save_layout(_requested_graph_id(), request.get_json(silent=True) or {})
+        layout = save_layout(_requested_graph_id(), request.get_json(silent=True) or {}, _requested_layout())
         return jsonify(layout)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -85,7 +100,7 @@ def api_save_layout():
 @app.delete("/api/layout")
 def api_reset_layout():
     try:
-        reset_layout(_requested_graph_id())
+        reset_layout(_requested_graph_id(), _requested_layout())
         return jsonify({"version": 1, "nodes": {}})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
@@ -101,6 +116,8 @@ def api_get_item(kind: str, item_id: str):
     if item is None:
         return jsonify({"error": "Объект не найден"}), 404
     item["html"] = render_markdown(item["body"])
+    item["step_html"] = [render_markdown(step["body"]) for step in item.get("steps", [])]
+    item["assumption_html"] = [render_markdown(a["text"]) for a in item.get("assumptions", [])]
     return jsonify(item)
 
 

@@ -10,6 +10,44 @@ let readerOpen = false;
 let currentLayout = { version: 1, nodes: {} };
 let mathQueue = Promise.resolve();
 let requestSerial = 0;
+let currentLayoutName = "default";
+const selectedLayouts = new Map();
+let busy = false;
+let pendingSave = null;
+let saveTimer = null;
+let saveChain = Promise.resolve();
+let latestSave = null;
+const layoutUrl = (graph = currentGraphId, name = currentLayoutName) =>
+  `/api/layout?graph_id=${encodeURIComponent(graph)}&name=${encodeURIComponent(name)}`;
+let workspaceId = "";
+const journalKey = (graph, name) => `pg-layout-pending:${workspaceId}:${graph}:${name}`;
+function journalGet(graph, name) {
+  try { return JSON.parse(localStorage.getItem(journalKey(graph, name))); } catch { return null; }
+}
+function journalPut(graph, name, value) {
+  try { localStorage.setItem(journalKey(graph, name), JSON.stringify(value)); } catch { /* disk save still attempted */ }
+}
+function journalClear(graph, name, value) {
+  try { if (JSON.stringify(journalGet(graph, name)) === JSON.stringify(value)) localStorage.removeItem(journalKey(graph, name)); } catch { }
+}
+async function exclusive(action) {
+  if (busy) return;
+  busy = true;
+  requestSerial++;
+  document.querySelector(".workspace").inert = true;
+  document.querySelector(".topbar").inert = true;
+  $("readerOverlay").inert = true;
+  try { await flushLayout(); await action(); }
+  catch (error) { showToast(error.message, true); }
+  finally {
+    busy = false;
+    document.querySelector(".workspace").inert = false;
+    document.querySelector(".topbar").inert = false;
+    $("readerOverlay").inert = false;
+    $("graphSelect").value = currentGraphId;
+    $("layoutSelect").value = currentLayoutName;
+  }
+}
 
 const relationNames = {
   derivation: "Вывод", equivalence: "Эквивалентность", limit: "Предельный переход",
@@ -144,7 +182,7 @@ function separateNodes(nodes) {
   const list = nodes.toArray();
   if (list.length < 2) return;
   const positions = list.map(node => ({
-    ...node.position(), w: node.outerWidth() + 24, h: node.outerHeight() + 24
+    ...node.position(), locked: node.locked(), w: node.outerWidth() + 24, h: node.outerHeight() + 24
   }));
   for (let pass = 0; pass < 70; pass++) {
     let changed = false;
@@ -155,31 +193,21 @@ function separateNodes(nodes) {
         const overlapX = (a.w + b.w) / 2 - Math.abs(dx);
         const overlapY = (a.h + b.h) / 2 - Math.abs(dy);
         if (overlapX <= 0 || overlapY <= 0) continue;
+        if (a.locked && b.locked) continue;
         changed = true;
+        const divisor = a.locked || b.locked ? 1 : 2;
         if (overlapX < overlapY) {
-          const delta = (overlapX + 1) / 2 * (dx >= 0 ? 1 : -1);
-          a.x -= delta; b.x += delta;
+          const delta = (overlapX + 1) / divisor * (dx >= 0 ? 1 : -1);
+          if (!a.locked) a.x -= delta; if (!b.locked) b.x += delta;
         } else {
-          const delta = (overlapY + 1) / 2 * (dy >= 0 ? 1 : -1);
-          a.y -= delta; b.y += delta;
+          const delta = (overlapY + 1) / divisor * (dy >= 0 ? 1 : -1);
+          if (!a.locked) a.y -= delta; if (!b.locked) b.y += delta;
         }
       }
     }
     if (!changed) break;
   }
   nodes.positions((node, index) => ({ x: positions[index].x, y: positions[index].y }));
-}
-
-function reflowVisible() {
-  if (!cy) return;
-  const visible = cy.elements(":visible");
-  if (!visible.length) return;
-  visible.layout({
-    name: "cose", animate: false, randomize: true, idealEdgeLength: 235,
-    nodeRepulsion: 34000, nodeDimensionsIncludeLabels: true, padding: 45, fit: false
-  }).run();
-  separateNodes(visible.nodes());
-  cy.fit(visible, 45);
 }
 
 function makeGraph(elements) {
@@ -190,11 +218,13 @@ function makeGraph(elements) {
   const savedPositions = currentLayout?.nodes || {};
   const positionEntries = Object.keys(savedPositions);
   const layoutPositions = {};
+  const maxX = positionEntries.reduce((max, id) => Math.max(max, savedPositions[id].x), 0);
+  let newIndex = 0;
   elements.filter(element => element.data.kind).forEach((element, index) => {
     const saved = savedPositions[element.data.id];
     layoutPositions[element.data.id] = saved
       ? { x: Number(saved.x), y: Number(saved.y) }
-      : { x: (index % 6) * 260, y: Math.floor(index / 6) * 150 };
+      : { x: maxX + 350 + (newIndex % 4) * 300, y: Math.floor(newIndex++ / 4) * 200 };
   });
   const hasSavedLayout = positionEntries.length > 0;
   cy = cytoscape({
@@ -247,12 +277,13 @@ function makeGraph(elements) {
         }
       },
       { selector: "node:selected", style: { "border-width": 3, "border-color": "#ffffff", "overlay-opacity": 0.12, "overlay-color": "#8ab7ff" } },
+      { selector: ".pinned", style: { "border-width": 3, "border-style": "double" } },
       { selector: ".faded", style: { opacity: 0.12 } }
     ]
   });
 
   cy.nodes().forEach(node => {
-    if (savedPositions[node.id()]?.locked) node.lock();
+    if (savedPositions[node.id()]?.locked) { node.lock(); node.addClass("pinned"); }
   });
 
   cy.on("tap", "node", event => {
@@ -266,9 +297,11 @@ function makeGraph(elements) {
   cy.on("mouseover", "node", event => { $("cy").title = event.target.data("label"); });
   cy.on("mouseout", "node", () => { $("cy").title = ""; });
 
+  cy.on("dragfree", "node", () => scheduleLayoutSave());
+  if (currentSelection) cy.getElementById(nodePrefix(currentSelection.kind) + currentSelection.id).select();
   applySearch();
   if (cy.nodes().length) {
-    separateNodes(cy.nodes());
+    if (!hasSavedLayout) separateNodes(cy.nodes());
     cy.fit(cy.elements(":visible"), 45);
   }
 }
@@ -282,7 +315,6 @@ async function loadGraphList(selectId = currentGraphId) {
     select.add(new Option(label, graph.id));
   }
   if (!graphs.some(graph => graph.id === selectId)) selectId = "main";
-  currentGraphId = selectId;
   select.value = selectId;
   const selected = graphs.find(graph => graph.id === selectId);
   currentGraphName = selected?.name || selectId;
@@ -299,23 +331,41 @@ function clearSelectedObject() {
 }
 
 async function switchGraph(graphId) {
-  currentGraphId = graphId;
-  readerOpen = false;
-  closeReader();
-  clearSelectedObject();
-  $("searchInput").value = "";
-  $("disciplineFilter").value = "";
-  $("navMode").value = "all";
-  await loadGraphList(graphId);
-  await loadGraph();
+  await exclusive(async () => {
+    if (cy) { cy.destroy(); cy = null; }
+    currentGraphId = graphId;
+    currentLayoutName = selectedLayouts.get(graphId) || "default";
+    closeReader();
+    clearSelectedObject();
+    cachedNodes = [];
+    openNodeEditor();
+    openRelationEditor();
+    setTab("details");
+    $("searchInput").value = "";
+    $("disciplineFilter").value = "";
+    $("navMode").value = "all";
+    await loadGraphList(graphId);
+    await loadLayoutList();
+    await loadGraph();
+  });
+}
+
+async function loadLayoutList() {
+  const names = await api(graphUrl("/api/layouts"));
+  if (!names.includes(currentLayoutName)) currentLayoutName = "default";
+  $("layoutSelect").replaceChildren(...names.map(name => new Option(name === "default" ? "Основная" : name, name)));
+  $("layoutSelect").value = currentLayoutName;
 }
 
 async function loadGraph() {
   try {
     const [data, layout] = await Promise.all([
-      api(graphUrl("/api/graph")), api(graphUrl("/api/layout"))
+      api(graphUrl("/api/graph")), api(layoutUrl())
     ]);
-    currentLayout = layout;
+    workspaceId = data.workspace_id || "legacy";
+    const recovered = journalGet(currentGraphId, currentLayoutName);
+    currentLayout = recovered || layout;
+    $("layoutStatus").textContent = "Раскладка загружена";
     cachedNodes = [];
     for (const element of data.elements) {
       if (element.data.kind === "node") {
@@ -336,6 +386,7 @@ async function loadGraph() {
 
     updateReport(data.report);
     makeGraph(data.elements);
+    if (recovered || cy.nodes().some(node => !currentLayout.nodes[node.id()]) || Object.keys(currentLayout.nodes).some(id => !cy.getElementById(id).length)) scheduleLayoutSave();
     populateNodeSelectors();
     $("graphTitle").textContent = currentGraphName;
     $("emptyGraphState").hidden = data.report.node_count !== 0 || data.report.relation_count !== 0;
@@ -345,6 +396,10 @@ async function loadGraph() {
   } catch (error) {
     $("compileStatus").textContent = "ОШИБКА";
     $("validationReport").innerHTML = `<div class="report-error">${escapeHtml(error.message)}</div>`;
+    if (cy) { cy.destroy(); cy = null; }
+    cachedNodes = [];
+    populateNodeSelectors();
+    throw error;
   }
 }
 
@@ -357,45 +412,76 @@ function collectLayout() {
   return { version: 1, nodes };
 }
 
-async function saveCurrentLayout() {
+function scheduleLayoutSave() {
   if (!cy) return;
-  try {
-    currentLayout = await api(graphUrl("/api/layout"), {
-      method: "POST", body: JSON.stringify(collectLayout())
-    });
-    showToast("Раскладка сохранена");
-  } catch (error) {
-    showToast(error.message, true);
-  }
+  const job = { graph: currentGraphId, name: currentLayoutName, data: collectLayout() };
+  pendingSave = job;
+  latestSave = job;
+  journalPut(job.graph, job.name, job.data);
+  $("layoutStatus").textContent = "Сохранение…";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => flushLayout().catch(error => showToast(error.message, true)), 180);
+}
+
+async function flushLayout() {
+  clearTimeout(saveTimer);
+  const job = pendingSave;
+  pendingSave = null;
+  if (!job) return saveChain;
+  const task = saveChain.catch(() => {}).then(async () => {
+    try {
+      const saved = await api(layoutUrl(job.graph, job.name), { method: "POST", body: JSON.stringify(job.data) });
+      journalClear(job.graph, job.name, job.data);
+      if (latestSave === job) latestSave = null;
+      if (currentGraphId === job.graph && currentLayoutName === job.name && !latestSave) {
+        currentLayout = saved;
+        $("layoutStatus").textContent = "Раскладка сохранена";
+      }
+    } catch (error) {
+      if (!pendingSave && latestSave === job) pendingSave = job;
+      $("layoutStatus").textContent = "Не сохранено — повторите сохранение";
+      throw error;
+    }
+  });
+  saveChain = task;
+  return task;
+}
+
+async function saveCurrentLayout() {
+  scheduleLayoutSave();
+  try { await flushLayout(); } catch (error) { showToast(error.message, true); }
 }
 
 async function restoreLayout() {
-  try {
-    await loadGraph();
-    showToast("Раскладка восстановлена");
-  } catch (error) {
-    showToast(error.message, true);
-  }
+  await exclusive(async () => { await loadGraph(); showToast("Раскладка восстановлена"); });
 }
 
 function autoLayout() {
   if (!cy?.nodes().length) return;
+  const locked = cy.nodes().filter(node => node.locked());
+  const fixed = new Map(locked.map(node => [node.id(), {...node.position()}]));
   cy.elements().layout({
     name: "cose", animate: false, randomize: true, idealEdgeLength: 265,
     nodeRepulsion: 38000, edgeElasticity: 90, gravity: 0.25,
     nodeDimensionsIncludeLabels: true, padding: 45, fit: false
   }).run();
+  // CoSE can translate its output. Explicitly restore every pinned coordinate.
+  locked.forEach(node => { node.unlock(); node.position(fixed.get(node.id())); node.lock(); });
   separateNodes(cy.nodes());
   cy.fit(cy.elements(":visible"), 45);
+  scheduleLayoutSave();
 }
 
 function toggleSelectedLock(locked) {
-  if (!cy || !currentSelection || currentSelection.kind !== "node") {
+  if (!cy || !currentSelection) {
     showToast("Сначала выберите вершину", true);
     return;
   }
-  const node = cy.getElementById(`n:${currentSelection.id}`);
+  const node = cy.getElementById(nodePrefix(currentSelection.kind) + currentSelection.id);
+  if (!node.length) return;
   if (locked) node.lock(); else node.unlock();
+  node.toggleClass("pinned", locked);
+  scheduleLayoutSave();
   showToast(locked ? "Вершина закреплена" : "Вершина откреплена");
 }
 
@@ -517,11 +603,11 @@ async function openItem(kind, id) {
     cy?.getElementById(nodePrefix(kind) + id).select();
     renderDetails(item);
     applySearch();
-    if ($("navMode").value !== "all") reflowVisible();
+
     if (readerOpen) renderReader(item);
     else setTab("details");
   } catch (error) {
-    showToast(error.message, true);
+    if (serial === requestSerial) showToast(error.message, true);
   }
 }
 
@@ -538,16 +624,23 @@ function objectMeta(item) {
 }
 
 function structuredSummary(item) {
-  const assumptions = (item.assumptions || []).map(item => escapeHtml(item.text || "")).filter(Boolean);
-  const steps = (item.steps || item.derivation_steps || []).map(item => escapeHtml(item.title || item.body || "")).filter(Boolean);
-  const references = (item.references || []).map(item => escapeHtml(item.title || "")).filter(Boolean);
-  const list = (title, values) => values.length
-    ? `<div class="structured-group"><div class="field-help">${title}</div><ul>${values.map(value => `<li>${value}</li>`).join("")}</ul></div>`
-    : "";
-  const assumptionsHtml = item.kind === "relation" ? list("Физические предположения", assumptions) : "";
-  const stepsHtml = item.kind === "relation" ? list("Шаги вывода", steps) : "";
-  const content = `${assumptionsHtml}${stepsHtml}${list("Источники", references)}`;
-  return content ? `<div class="structured-summary">${content}</div>` : "";
+  const assumptions = (item.assumptions || []).map((a, i) => `<li><div class="field-help">${escapeHtml(a.kind)} · ${escapeHtml(a.status || "stated")}</div>${item.assumption_html?.[i] || escapeHtml(a.text)}</li>`);
+  const steps = (item.steps || item.derivation_steps || []).map((step, i) => `<section class="structured-step"><h3>${escapeHtml(step.title || `Шаг ${i + 1}`)}</h3>${item.step_html?.[i] || `<pre>${escapeHtml(step.body || step.text)}</pre>`}</section>`);
+  const refs = (item.references || []).map(ref => `<li><strong>${escapeHtml(ref.title)}</strong>${ref.locator ? ` · ${escapeHtml(ref.locator)}` : ""}${ref.id ? ` · ${escapeHtml(ref.id)}` : ""}${ref.url ? `<div>${escapeHtml(ref.url)}</div>` : ""}${ref.note ? `<div>${escapeHtml(ref.note)}</div>` : ""}</li>`);
+  const list = (title, values) => values.length ? `<div class="structured-group"><h3>${title}</h3><ul>${values.join("")}</ul></div>` : "";
+  const content = list("Предположения", assumptions) + (steps.length ? `<div class="structured-group"><h2>Шаги вывода</h2>${steps.join("")}</div>` : "") + list("Источники", refs);
+  return content ? `<div class="structured-summary tex2jax_ignore">${content}</div>` : "";
+}
+
+function readStructured(id) {
+  const value = $(id).value.trim();
+  if (!value) return [];
+  if (value.startsWith("[") || value.startsWith("{")) {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed)) throw new Error("Структурированное поле должно быть массивом JSON");
+    return parsed;
+  }
+  return value.split("\n").map(line => line.trim()).filter(Boolean);
 }
 
 function renderDetails(item) {
@@ -580,7 +673,7 @@ function renderDetails(item) {
   });
   $("deleteSelected").addEventListener("click", () => deleteSelected(item));
   bindGraphLinks(box);
-  typesetMath($("renderedBody"));
+  typesetMath(box);
 }
 
 function renderReader(item) {
@@ -643,7 +736,7 @@ function openNodeEditor(item = null) {
   $("nodeType").value = item?.type || "equation";
   $("nodeDiscipline").value = item?.discipline || "classical_mechanics";
   $("nodeTags").value = (item?.tags || []).join(", ");
-  $("nodeReferences").value = (item?.references || []).map(reference => reference.title || "").join("\n");
+  $("nodeReferences").value = JSON.stringify(item?.references || [], null, 2);
   $("nodeBody").value = item?.body || "";
   $("nodeMessage").textContent = "";
   $("nodeMessage").className = "form-message";
@@ -660,9 +753,9 @@ function openRelationEditor(item = null) {
   $("relationType").value = item?.relation_type || "derivation";
   $("relationConditions").value = (item?.conditions || []).join("\n");
   $("relationLogicalStatus").value = item?.logical_status || "proposed";
-  $("relationAssumptions").value = (item?.assumptions || []).map(assumption => assumption.text || "").join("\n");
-  $("relationSteps").value = (item?.steps || item?.derivation_steps || []).map(step => step.body || step.text || "").join("\n");
-  $("relationReferences").value = (item?.references || []).map(reference => reference.title || "").join("\n");
+  $("relationAssumptions").value = JSON.stringify(item?.assumptions || [], null, 2);
+  $("relationSteps").value = JSON.stringify(item?.steps || item?.derivation_steps || [], null, 2);
+  $("relationReferences").value = JSON.stringify(item?.references || [], null, 2);
   $("relationBody").value = item?.body || "";
   for (const [selectId, values] of [
     ["relationSources", item?.sources || []], ["relationTargets", item?.targets || []]
@@ -676,6 +769,7 @@ function openRelationEditor(item = null) {
 
 async function deleteSelected(item) {
   if (!confirm(`Удалить объект «${item.title}»? Файл Markdown будет удалён.`)) return;
+  await exclusive(async () => {
   try {
     await api(graphUrl(`/api/item/${item.kind}/${encodeURIComponent(item.id)}`), { method: "DELETE" });
     closeReader();
@@ -685,6 +779,7 @@ async function deleteSelected(item) {
   } catch (error) {
     showToast(error.message, true);
   }
+  });
 }
 
 function openNewGraphModal() {
@@ -701,15 +796,25 @@ function closeNewGraphModal() {
 
 async function createNewGraph(event) {
   event.preventDefault();
+  if (busy) return;
+  await exclusive(async () => {
+  try {
   const payload = {
     name: $("newGraphName").value.trim(),
     id: $("newGraphId").value.trim()
   };
-  try {
     const graph = await api("/api/graphs", { method: "POST", body: JSON.stringify(payload) });
     closeNewGraphModal();
+    if (cy) { cy.destroy(); cy = null; }
+    currentGraphId = graph.id;
+    currentLayoutName = "default";
     await loadGraphList(graph.id);
+    await loadLayoutList();
     clearSelectedObject();
+    cachedNodes = [];
+    openNodeEditor();
+    openRelationEditor();
+    setTab("details");
     $("searchInput").value = "";
     $("disciplineFilter").value = "";
     $("navMode").value = "all";
@@ -718,11 +823,15 @@ async function createNewGraph(event) {
   } catch (error) {
     showFormMessage("newGraphMessage", error.message, true);
   }
+  });
 }
 
 // Node creation/editing
 $("nodeForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if (busy) return;
+  await exclusive(async () => {
+  try {
   const payload = {
     id: $("nodeId").value.trim(),
     create_only: !$("nodeId").readOnly,
@@ -730,10 +839,9 @@ $("nodeForm").addEventListener("submit", async event => {
     type: $("nodeType").value,
     discipline: $("nodeDiscipline").value.trim(),
     tags: $("nodeTags").value.split(",").map(value => value.trim()).filter(Boolean),
-    references: $("nodeReferences").value.split("\n").map(value => value.trim()).filter(Boolean),
+    references: readStructured("nodeReferences"),
     body: $("nodeBody").value
   };
-  try {
     const saved = await api(graphUrl("/api/item/node"), { method: "POST", body: JSON.stringify(payload) });
     showFormMessage("nodeMessage", `Сохранено: ${saved.source_file}`);
     await loadGraph();
@@ -742,11 +850,15 @@ $("nodeForm").addEventListener("submit", async event => {
   } catch (error) {
     showFormMessage("nodeMessage", error.message, true);
   }
+  });
 });
 
 // Relation creation/editing
 $("relationForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if (busy) return;
+  await exclusive(async () => {
+  try {
   const payload = {
     id: $("relationId").value.trim(),
     create_only: !$("relationId").readOnly,
@@ -756,12 +868,11 @@ $("relationForm").addEventListener("submit", async event => {
     targets: selectedValues($("relationTargets")),
     conditions: $("relationConditions").value.split("\n").map(value => value.trim()).filter(Boolean),
     logical_status: $("relationLogicalStatus").value,
-    assumptions: $("relationAssumptions").value.split("\n").map(value => value.trim()).filter(Boolean),
-    steps: $("relationSteps").value.split("\n").map(value => value.trim()).filter(Boolean),
-    references: $("relationReferences").value.split("\n").map(value => value.trim()).filter(Boolean),
+    assumptions: readStructured("relationAssumptions"),
+    steps: readStructured("relationSteps"),
+    references: readStructured("relationReferences"),
     body: $("relationBody").value
   };
-  try {
     const saved = await api(graphUrl("/api/item/relation"), { method: "POST", body: JSON.stringify(payload) });
     showFormMessage("relationMessage", `Сохранено: ${saved.source_file}`);
     await loadGraph();
@@ -770,6 +881,7 @@ $("relationForm").addEventListener("submit", async event => {
   } catch (error) {
     showFormMessage("relationMessage", error.message, true);
   }
+  });
 });
 
 // Graph selector and empty-graph creation
@@ -799,8 +911,7 @@ $("newRelationButton").addEventListener("click", () => openRelationEditor());
 $("clearNodeForm").addEventListener("click", () => openNodeEditor());
 $("clearRelationForm").addEventListener("click", () => openRelationEditor());
 $("reloadGraph").addEventListener("click", async () => {
-  await loadGraph();
-  await loadGraphList(currentGraphId);
+  await exclusive(async () => { await loadGraph(); await loadGraphList(currentGraphId); });
 });
 $("searchInput").addEventListener("input", applySearch);
 $("fitGraph").addEventListener("click", () => {
@@ -809,6 +920,36 @@ $("fitGraph").addEventListener("click", () => {
 $("saveLayout").addEventListener("click", saveCurrentLayout);
 $("restoreLayout").addEventListener("click", restoreLayout);
 $("autoLayout").addEventListener("click", autoLayout);
+$("layoutSelect").addEventListener("change", event => {
+  const name = event.target.value;
+  exclusive(async () => { currentLayoutName = name; selectedLayouts.set(currentGraphId, name); await loadGraph(); });
+});
+$("newLayout").addEventListener("click", () => {
+  const name = prompt("ID новой раскладки (латиница, цифры, дефис, подчёркивание)");
+  if (!name || !cy) return;
+  exclusive(async () => {
+    const names = await api(graphUrl("/api/layouts"));
+    if (names.includes(name)) throw new Error("Раскладка уже существует");
+    await api(layoutUrl(currentGraphId, name), { method: "POST", body: JSON.stringify(collectLayout()) });
+    currentLayoutName = name;
+    selectedLayouts.set(currentGraphId, name);
+    await loadLayoutList();
+    await loadGraph();
+  });
+});
+$("resetLayout").addEventListener("click", () => {
+  if (!cy || !confirm("Сбросить координаты и закрепления текущей раскладки?")) return;
+  exclusive(async () => {
+    await api(layoutUrl(), { method: "DELETE" });
+    await loadGraph();
+    scheduleLayoutSave();
+    await flushLayout();
+    await loadLayoutList();
+  });
+});
+window.addEventListener("beforeunload", event => {
+  if (pendingSave || latestSave || journalGet(currentGraphId, currentLayoutName)) { event.preventDefault(); event.returnValue = ""; }
+});
 $("lockSelected").addEventListener("click", () => toggleSelectedLock(true));
 $("unlockSelected").addEventListener("click", () => toggleSelectedLock(false));
 $("zoomIn").addEventListener("click", () => cy && cy.zoom({
@@ -817,14 +958,13 @@ $("zoomIn").addEventListener("click", () => cy && cy.zoom({
 $("zoomOut").addEventListener("click", () => cy && cy.zoom({
   level: cy.zoom() / 1.2, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 }
 }));
-$("disciplineFilter").addEventListener("change", () => { applySearch(); reflowVisible(); });
-$("navMode").addEventListener("change", () => { applySearch(); reflowVisible(); });
+$("disciplineFilter").addEventListener("change", applySearch);
+$("navMode").addEventListener("change", applySearch);
 $("resetView").addEventListener("click", () => {
   $("searchInput").value = "";
   $("disciplineFilter").value = "";
   $("navMode").value = "all";
   applySearch();
-  reflowVisible();
 });
 $("wideReader").addEventListener("click", () => {
   document.querySelector(".workspace").classList.toggle("reader-wide");
@@ -843,8 +983,7 @@ document.addEventListener("keydown", event => {
 
 async function initialize() {
   try {
-    await loadGraphList("main");
-    await loadGraph();
+    await exclusive(async () => { await loadGraphList("main"); await loadLayoutList(); await loadGraph(); });
   } catch (error) {
     $("compileStatus").textContent = "ОШИБКА";
     $("validationReport").innerHTML = `<div class="report-error">${escapeHtml(error.message)}</div>`;
@@ -852,4 +991,4 @@ async function initialize() {
 }
 
 initialize();
-export { openItem, openReader, closeReader };
+export { openItem, openReader, closeReader, collectLayout, flushLayout };

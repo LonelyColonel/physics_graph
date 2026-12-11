@@ -43,6 +43,28 @@ class LayoutApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["nodes"], {})
 
+    def test_named_layout_api(self):
+        url = "/api/layout?name=study"
+        payload = {"nodes": {"n:a": {"x": 5, "y": 7, "locked": True}}}
+        self.assertEqual(self.client.post(url, json=payload).status_code, 200)
+        self.assertEqual(self.client.get("/api/layouts").json, ["default", "study"])
+        self.assertEqual(self.client.get(url).json["nodes"], payload["nodes"])
+        self.assertEqual(self.client.get("/api/layout").json["nodes"], {})
+        self.assertEqual(self.client.delete(url).status_code, 200)
+
+    def test_step_html_and_full_metadata(self):
+        payload = {"id": "r", "title": "R", "sources": ["a"], "targets": ["b"],
+                   "steps": [{"id": "custom", "title": "Title", "body": "**First**\n\n$$x^2$$"}],
+                   "references": [{"id": "ll1", "title": "Book", "locator": "§2", "url": "https://example.org", "note": "Note"}],
+                   "assumptions": [{"text": "$$x>0$$", "kind": "mathematical", "status": "conditional"}]}
+        self.assertEqual(self.client.post("/api/item/relation", json=payload).status_code, 200)
+        obj = self.client.get("/api/item/relation/r").json
+        self.assertEqual(obj["steps"], payload["steps"])
+        self.assertEqual(obj["references"], payload["references"])
+        self.assertEqual(obj["assumptions"], payload["assumptions"])
+        self.assertIn('class="math"', obj["step_html"][0])
+        self.assertIn('<strong>First</strong>', obj["step_html"][0])
+
     def test_unknown_graph_layout_is_404(self):
         response = self.client.get("/api/layout?graph_id=missing")
         self.assertEqual(response.status_code, 404)

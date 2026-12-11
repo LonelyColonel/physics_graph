@@ -15,7 +15,7 @@
     <div class="brand-mark">PG</div>
     <div class="brand-copy">
       <strong>Physics Graph</strong>
-      <span>локальная база физических знаний · v0.4</span>
+      <span>локальная база физических знаний · v0.4.1</span>
     </div>
     <div class="topbar-right">
       <label class="graph-select-wrap" for="graphSelect"><span>ГРАФ</span>
@@ -47,6 +47,13 @@
         <select id="navMode" class="text-input"><option value="all">Весь граф</option><option value="incoming">Все предпосылки и выводы</option><option value="outgoing">Все следствия</option><option value="neighbors">Ближайшие связи</option></select>
         <button class="button button-quiet full-width" id="resetView">Сбросить фильтры</button>
         <button class="button button-quiet full-width" id="fitGraph">Вписать граф в экран</button>
+        <label class="field-label" for="layoutSelect">Раскладка (автосохранение)</label>
+        <select id="layoutSelect" class="text-input"><option value="default">Основная</option></select>
+        <div class="layout-actions">
+          <button class="button button-quiet" id="newLayout" type="button">+ Копия раскладки</button>
+          <button class="button button-quiet" id="resetLayout" type="button">Сбросить</button>
+        </div>
+        <p id="layoutStatus" class="field-help" aria-live="polite"></p>
         <div class="layout-actions">
           <button class="button button-secondary" id="saveLayout" type="button">Сохранить раскладку</button>
           <button class="button button-quiet" id="restoreLayout" type="button">Восстановить</button>
@@ -155,8 +162,8 @@
           <label class="field-label" for="nodeTags">Теги</label>
           <input class="text-input" id="nodeTags" placeholder="аналитическая механика, динамика">
 
-          <label class="field-label" for="nodeReferences">Источники</label>
-          <textarea class="text-area compact" id="nodeReferences" placeholder="Один источник на строку"></textarea>
+          <label class="field-label" for="nodeReferences">Источники (JSON или строки)</label>
+          <textarea class="text-area compact" id="nodeReferences" placeholder='[{"title":"Источник", "locator":"§ 2"}]'></textarea>
 
           <label class="field-label" for="nodeBody">Содержание <span class="muted">(Markdown + LaTeX)</span></label>
           <textarea class="text-area tall" id="nodeBody" placeholder="## Формула&#10;&#10;\[ H = \sum_i p_i \dot q_i - L \]&#10;&#10;## Физический смысл&#10;..."></textarea>
@@ -207,14 +214,14 @@
             <option value="informal">Неформально</option>
           </select>
 
-          <label class="field-label" for="relationAssumptions">Физические предположения</label>
-          <textarea class="text-area compact" id="relationAssumptions" placeholder="Одно предположение на строку"></textarea>
+          <label class="field-label" for="relationAssumptions">Физические предположения (JSON или строки)</label>
+          <textarea class="text-area compact" id="relationAssumptions" placeholder='[{"text":"Условие", "kind":"physical", "status":"stated"}]'></textarea>
 
-          <label class="field-label" for="relationSteps">Структурированные шаги вывода</label>
-          <textarea class="text-area compact" id="relationSteps" placeholder="Один шаг на строку"></textarea>
+          <label class="field-label" for="relationSteps">Структурированные шаги вывода (JSON или строки)</label>
+          <textarea class="text-area compact" id="relationSteps" placeholder='[{"id":"step-1", "title":"Шаг 1", "body":"Markdown + LaTeX"}]'></textarea>
 
-          <label class="field-label" for="relationReferences">Источники</label>
-          <textarea class="text-area compact" id="relationReferences" placeholder="Один источник на строку"></textarea>
+          <label class="field-label" for="relationReferences">Источники (JSON или строки)</label>
+          <textarea class="text-area compact" id="relationReferences" placeholder='[{"title":"Источник", "locator":"§ 2"}]'></textarea>
 
           <label class="field-label" for="relationBody">Вывод / описание <span class="muted">(Markdown + LaTeX)</span></label>
           <textarea class="text-area tall" id="relationBody" placeholder="## Вывод&#10;&#10;Записываем исходное выражение..."></textarea>

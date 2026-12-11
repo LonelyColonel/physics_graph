@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import math
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +52,12 @@ def _graph_directories(graph_id: str = DEFAULT_GRAPH_ID) -> tuple[Path, Path]:
     return graph_root / "nodes", graph_root / "relations"
 
 
-def _layout_path(graph_id: str = DEFAULT_GRAPH_ID) -> Path:
+def _layout_path(graph_id: str = DEFAULT_GRAPH_ID, name: str = "default") -> Path:
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
+        raise ValueError("ID раскладки: латиница, цифры, дефис или подчёркивание (до 64 знаков)")
+    if name != "default":
+        return _layout_path(graph_id).parent / "layouts" / f"{name}.yaml"
+
     graph_id = _safe_graph_id(graph_id)
     if graph_id == DEFAULT_GRAPH_ID:
         return KNOWLEDGE_DIR / "layout.yaml"
@@ -60,9 +67,9 @@ def _layout_path(graph_id: str = DEFAULT_GRAPH_ID) -> Path:
     return graph_root / "layout.yaml"
 
 
-def load_layout(graph_id: str = DEFAULT_GRAPH_ID) -> dict[str, Any]:
+def load_layout(graph_id: str = DEFAULT_GRAPH_ID, name: str = "default") -> dict[str, Any]:
     """Load persisted Cytoscape positions without making layout part of knowledge objects."""
-    path = _layout_path(graph_id)
+    path = _layout_path(graph_id, name)
     if not path.is_file():
         return {"version": LAYOUT_VERSION, "nodes": {}}
     try:
@@ -82,11 +89,13 @@ def load_layout(graph_id: str = DEFAULT_GRAPH_ID) -> dict[str, Any]:
             x, y = float(value["x"]), float(value["y"])
         except (KeyError, TypeError, ValueError):
             continue
+        if not (math.isfinite(x) and math.isfinite(y) and abs(x) < 1e9 and abs(y) < 1e9):
+            continue
         nodes[str(item_id)] = {"x": x, "y": y, "locked": bool(value.get("locked", False))}
     return {"version": LAYOUT_VERSION, "nodes": nodes}
 
 
-def save_layout(graph_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def save_layout(graph_id: str, payload: dict[str, Any], name: str = "default") -> dict[str, Any]:
     if not isinstance(payload, dict) or not isinstance(payload.get("nodes", {}), dict):
         raise ValueError("Раскладка должна содержать словарь nodes")
     cleaned: dict[str, dict[str, Any]] = {}
@@ -100,21 +109,32 @@ def save_layout(graph_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not (abs(x) < 1e9 and abs(y) < 1e9):
             continue
         cleaned[str(item_id)] = {"x": x, "y": y, "locked": bool(value.get("locked", False))}
-    path = _layout_path(graph_id)
+    path = _layout_path(graph_id, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     content = yaml.safe_dump({"version": LAYOUT_VERSION, "nodes": cleaned}, allow_unicode=True, sort_keys=False)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(content, encoding="utf-8")
-    temp.replace(path)
+    # Unique temporary file: concurrent requests cannot share a staging file.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        handle.write(content)
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
     return {"version": LAYOUT_VERSION, "nodes": cleaned}
 
 
-def reset_layout(graph_id: str = DEFAULT_GRAPH_ID) -> bool:
-    path = _layout_path(graph_id)
+def reset_layout(graph_id: str = DEFAULT_GRAPH_ID, name: str = "default") -> bool:
+    path = _layout_path(graph_id, name)
     if not path.exists():
         return False
     path.unlink()
     return True
+
+
+def list_layouts(graph_id: str = DEFAULT_GRAPH_ID) -> list[str]:
+    directory = _layout_path(graph_id).parent / "layouts"
+    return ["default", *sorted(p.stem for p in directory.glob("*.yaml")
+        if p.stem != "default" and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", p.stem))]
 
 
 def _directory(kind: str, graph_id: str = DEFAULT_GRAPH_ID) -> Path:
@@ -431,9 +451,14 @@ def _write_markdown(kind: str, item: dict[str, Any], graph_id: str = DEFAULT_GRA
     path = existing or directory / f"{item['id']}.md"
     if existing is None and path.exists():
         raise ValueError(f"Файл {path.name} уже существует, но содержит неверный или другой ID")
-    temp = path.with_suffix(".tmp")
-    temp.write_text(content, encoding="utf-8")
-    temp.replace(path)
+    # Unique temporary file: concurrent requests cannot share a staging file.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        handle.write(content)
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
     return path
 
 

@@ -1,0 +1,226 @@
+version: 1
+nodes:
+  n:field.action:
+    x: 1352.349975483235
+    y: 131.54174831101955
+    locked: false
+  n:field.euler_lagrange:
+    x: 1851.2530816231942
+    y: 96.5
+    locked: false
+  n:math.variational_calculus:
+    x: 1737.8191493244135
+    y: 920.2971130697343
+    locked: false
+  n:mechanics.action:
+    x: 1214.041415151427
+    y: 947.599707148428
+    locked: false
+  n:mechanics.canonical_momentum:
+    x: 944.8895187847047
+    y: 1623.267474385818
+    locked: false
+  n:mechanics.configuration:
+    x: 1378.397500931591
+    y: 2149.714022900638
+    locked: false
+  n:mechanics.cyclic_coordinate:
+    x: 1636.8246022338885
+    y: 1427.1674841901668
+    locked: false
+  n:mechanics.energy_conservation:
+    x: 2157.862108788593
+    y: 3997.4874896294964
+    locked: false
+  n:mechanics.euler_lagrange:
+    x: 1349.632964161458
+    y: 1902.309768172399
+    locked: false
+  n:mechanics.hamilton_equations:
+    x: 868.85533956736
+    y: 2606.750795784633
+    locked: false
+  n:mechanics.hamiltonian:
+    x: 741.2676616270089
+    y: 2520.750795784633
+    locked: false
+  n:mechanics.hamiltonian_conservation:
+    x: 1128.0858352369887
+    y: 3507.7597507971973
+    locked: false
+  n:mechanics.kinetic_energy:
+    x: 1996.416228173182
+    y: 2768.1879957494657
+    locked: false
+  n:mechanics.lagrangian:
+    x: 727.1903666739796
+    y: 1427.501279984725
+    locked: false
+  n:mechanics.momentum:
+    x: 2695.1390053528417
+    y: 2272.4869234173475
+    locked: false
+  n:mechanics.momentum_theorem:
+    x: 2628.2205751005727
+    y: 1294.6861822108417
+    locked: false
+  n:mechanics.natural_lagrangian:
+    x: 1758.1126944551597
+    y: 2427.6238169007793
+    locked: false
+  n:mechanics.newton_second_law:
+    x: 1963.8801913914685
+    y: 2333.5906678586252
+    locked: false
+  n:mechanics.noether:
+    x: 1565.632964161458
+    y: 1872.496523651139
+    locked: false
+  n:mechanics.observable_evolution:
+    x: 772.0005156703828
+    y: 2962.919836097464
+    locked: false
+  n:mechanics.oscillator:
+    x: 1360.828963019218
+    y: 3094.6211351890843
+    locked: false
+  n:mechanics.phase_space:
+    x: 359.67416774558205
+    y: 2225.531451510074
+    locked: false
+  n:mechanics.poisson_bracket:
+    x: 388.56915699293387
+    y: 2868.4120308553297
+    locked: false
+  n:mechanics.potential_energy:
+    x: 1828.3185899536738
+    y: 3246.5536191589126
+    locked: false
+  n:mechanics.regular_lagrangian:
+    x: 767.1248158172154
+    y: 1815.093487241752
+    locked: false
+  n:mechanics.stationary_action:
+    x: 1594.3802060660125
+    y: 1006.2971130697343
+    locked: false
+  n:mechanics.work_energy:
+    x: 2319.557045869054
+    y: 3231.9262751775136
+    locked: false
+  n:quantum.canonical_commutator:
+    x: 250.3097667828734
+    y: 3509.405231325117
+    locked: false
+  n:quantum.schrodinger:
+    x: 454.2999576317557
+    y: 3833.0124609633403
+    locked: false
+  n:stat.canonical:
+    x: 825.9196571816373
+    y: 4429.469361793365
+    locked: false
+  n:stat.liouville:
+    x: 798.9121688643311
+    y: 3447.8852979427083
+    locked: false
+  r:action_to_euler_lagrange:
+    x: 1403.7906570790972
+    y: 1188.8112355879819
+    locked: false
+  r:canonical_quantization:
+    x: 63.560861816214924
+    y: 3035.37413880705
+    locked: false
+  r:field_variation:
+    x: 1610.2866840221795
+    y: 490.36946577851654
+    locked: false
+  r:hamilton_to_lagrange:
+    x: 805.1609181999368
+    y: 2034.5805883597172
+    locked: false
+  r:hamilton_to_liouville:
+    x: 631.5691569929338
+    y: 2844.919836097464
+    locked: false
+  r:hamilton_to_observable:
+    x: 550.6403976169338
+    y: 2366.913439270051
+    locked: false
+  r:kinetic_work:
+    x: 2239.416228173182
+    y: 2735.9275834156806
+    locked: false
+  r:lagrange_to_cyclic:
+    x: 1399.492539014504
+    y: 1683.317959839062
+    locked: false
+  r:lagrange_to_hamilton:
+    x: 1059.1523869686405
+    y: 2337.4108344959573
+    locked: false
+  r:lagrange_to_newton:
+    x: 1569.2182258625558
+    y: 2309.6238169007793
+    locked: false
+  r:lagrange_to_noether:
+    x: 1107.2933770912582
+    y: 1934.7533241233139
+    locked: false
+  r:lagrangian_to_action:
+    x: 1144.1592505692913
+    y: 1438.6394033276138
+    locked: false
+  r:lagrangian_to_momentum:
+    x: 891.3571222554011
+    y: 1007.3511431250836
+    locked: false
+  r:legendre_transform:
+    x: 524.1248158172154
+    y: 1869.3051994114146
+    locked: false
+  r:liouville_gibbs:
+    x: 904.0900431734292
+    y: 3932.81547139947
+    locked: false
+  r:mechanics_to_field:
+    x: 1078.5783829611182
+    y: 453.6220459386943
+    locked: false
+  r:natural_lagrangian:
+    x: 1568.3186168377329
+    y: 2811.388336460822
+    locked: false
+  r:newton_lagrange_equivalence:
+    x: 1807.9725512316577
+    y: 1869.334265301923
+    locked: false
+  r:newton_to_momentum_theorem:
+    x: 2327.3835714512647
+    y: 2184.0581464430493
+    locked: false
+  r:noether_to_cyclic:
+    x: 1879.8246022338885
+    y: 1372.9875147279897
+    locked: false
+  r:observable_to_conservation:
+    x: 1015.0005156703828
+    y: 3013.7864433809523
+    locked: false
+  r:oscillator_application:
+    x: 1313.6405093055864
+    y: 2590.991859695396
+    locked: false
+  r:phase_to_poisson:
+    x: 169.79320992053556
+    y: 2481.6745138938804
+    locked: false
+  r:quantum_hamiltonian:
+    x: 607.7386639574404
+    y: 3329.8852979427083
+    locked: false
+  r:work_to_energy:
+    x: 2018.070630452973
+    y: 3508.197591248497
+    locked: false
