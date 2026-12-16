@@ -5,6 +5,8 @@ from typing import Any
 
 import networkx as nx
 
+from .logic import cycle_checks
+
 
 def compile_graph(
     nodes: list[dict[str, Any]],
@@ -39,6 +41,7 @@ def compile_graph(
                 "type": str(node.get("type") or "concept"),
                 "discipline": str(node.get("discipline") or ""),
                 "reference_count": len(node.get("references") or []),
+                "shared_from": node.get("shared_from"),
             }
         })
 
@@ -131,6 +134,23 @@ def compile_graph(
                 }
             })
 
+    logical_checks.extend(cycle_checks(nodes, relations))
+    for node in nodes:
+        if not node.get("references"):
+            logical_checks.append({"node_id": node.get("id"), "code": "missing_source", "level": "info", "message": "Не указан источник."})
+    for relation in relations:
+        if not relation.get("references"):
+            logical_checks.append({"relation_id": relation.get("id"), "code": "missing_source", "level": "info", "message": "Не указан источник."})
+
+    strict_checks = []
+    for node in nodes:
+        if node.get("id") and node.get("type") == "equation" and not node.get("formula"):
+            strict_checks.append({"node_id": node["id"], "code": "formula_field", "level": "info", "message": "Формула не вынесена в отдельное поле (может быть в Markdown)."})
+    for relation in relations:
+        if not (relation.get("body") or relation.get("steps") or relation.get("derivation_steps")):
+            strict_checks.append({"relation_id": relation.get("id"), "code": "empty_explanation", "level": "warning", "message": "Не заполнено описание перехода."})
+        if relation.get("logical_status", "proposed") == "proposed":
+            strict_checks.append({"relation_id": relation.get("id"), "code": "not_reviewed", "level": "info", "message": "Связь ещё не отмечена как проверенная."})
     isolated = [
         node.get("id")
         for node in nodes
@@ -148,6 +168,7 @@ def compile_graph(
             "relation_count": len(relations),
             "errors": errors,
             "logical_checks": logical_checks,
+            "strict_checks": strict_checks,
             "isolated_nodes": isolated,
             "cycle_count_sample": len(cycles),
             "cycles_truncated": len(cycles) == 50,

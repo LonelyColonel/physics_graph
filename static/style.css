@@ -262,3 +262,13 @@ body.reader-active {overflow:hidden;}
 .structured-step mjx-container[display="true"], .structured-group mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
 .structured-summary { overflow-wrap: anywhere; }
 .structured-group li { margin-bottom: 8px; }
+
+.diagnostic-group {margin: 6px 0 6px 8px;}
+.validation-report summary, .step-map summary, .logic-conditions summary {cursor:pointer; padding: 5px 0;}
+.validation-report .graph-link {font-size:11px;}
+.logic-card {width:min(760px,94vw);max-height:90vh;overflow:auto;}
+.logic-condition {display:flex;align-items:flex-start;gap:8px;margin:8px 0;font-size:12px;}
+.logic-condition small, #logicResult small {display:block;color:var(--muted);margin:4px 0;}
+.step-map {border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 18px;}
+.step-canvas {height:420px; width:100%;background:#0b1528;border-radius:6px;}
+#sharedNode {margin-top:5px;}

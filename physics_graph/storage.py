@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+import networkx as nx
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 KNOWLEDGE_DIR = PROJECT_ROOT / "knowledge"
@@ -185,6 +186,20 @@ def load_items(
             except Exception as exc:
                 errors.append(f"{path.relative_to(PROJECT_ROOT)}: {exc}")
 
+    try:
+        shared = load_shared_nodes(graph_id)
+        for item_id, owner in shared.items():
+            try:
+                if any(n["id"] == item_id for n in nodes):
+                    raise ValueError(f"Локальная вершина с ID {item_id} уже существует")
+                item = get_local_node(owner, item_id)
+                if item is None:
+                    raise ValueError(f"Общая вершина {owner}/{item_id} не найдена")
+                nodes.append({**item, "shared_from": owner})
+            except ValueError as exc:
+                errors.append(str(exc))
+    except ValueError as exc:
+        errors.append(str(exc))
     return nodes, relations, errors
 
 
@@ -284,7 +299,7 @@ def _clean_references(value: Any) -> list[dict[str, str]]:
         if not title:
             raise ValueError("У источника должно быть непустое поле title")
         reference = {"title": title}
-        for key in ("id", "url", "locator", "note"):
+        for key in ("id", "url", "locator", "note", "volume", "edition", "chapter", "section", "page", "equation"):
             if item.get(key) is not None and str(item[key]).strip():
                 reference[key] = str(item[key]).strip()
         references.append(reference)
@@ -345,8 +360,34 @@ def _clean_steps(value: Any) -> list[dict[str, str]]:
         if not body:
             raise ValueError(f"У шага {step_id} должно быть непустое поле body")
         seen_ids.add(step_id)
-        steps.append({"id": step_id, "title": title, "body": body})
+        step = {"id": step_id, "title": title, "body": body}
+        if "depends_on" in item:
+            deps = item["depends_on"]
+            if not isinstance(deps, list):
+                raise ValueError("depends_on должен быть списком ID шагов")
+            step["depends_on"] = list(dict.fromkeys(_safe_id(d) for d in deps))
+        if item.get("justification"):
+            step["justification"] = str(item["justification"]).strip()
+        steps.append(step)
+    step_graph(steps)  # Validate explicit dependencies (legacy steps are sequential).
     return steps
+
+
+def step_graph(steps):
+    graph = nx.DiGraph()
+    ids = [step["id"] for step in steps]
+    graph.add_nodes_from(ids)
+    edges = []
+    for i, step in enumerate(steps):
+        deps = step.get("depends_on", [ids[i-1]] if i else [])
+        for dep in deps:
+            if dep not in ids:
+                raise ValueError(f"Шаг {step['id']}: неизвестная зависимость {dep}")
+            graph.add_edge(dep, step["id"])
+            edges.append({"source": dep, "target": step["id"]})
+    if not nx.is_directed_acyclic_graph(graph):
+        raise ValueError("Внутренний граф шагов содержит цикл")
+    return {"nodes": [{"id": step["id"], "title": step["title"]} for step in steps], "edges": edges}
 
 
 def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -383,6 +424,7 @@ def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
             "discipline": discipline,
             "tags": tags,
             "references": references,
+            **{key: str(payload.get(key) or "").strip() for key in ("formula", "notation", "physical_meaning", "applicability") if payload.get(key)},
             "body": body,
         }
 
@@ -468,6 +510,8 @@ def save_item(
     graph_id: str = DEFAULT_GRAPH_ID,
 ) -> dict[str, Any]:
     _safe_graph_id(graph_id)
+    if kind == "node" and item["id"] in load_shared_nodes(graph_id):
+        raise ValueError("Общая вершина редактируется только в исходном графе")
     path = _write_markdown(kind, item, graph_id)
     saved = dict(item)
     saved["kind"] = kind
@@ -498,6 +542,12 @@ def get_item(
     item_id = _safe_id(item_id)
     path = _find_path(kind, item_id, graph_id)
     if path is None:
+        if kind == "node":
+            owner = load_shared_nodes(graph_id).get(item_id)
+            if owner:
+                item = get_local_node(owner, item_id)
+                if item:
+                    return {**item, "graph_id": graph_id, "shared_from": owner}
         return None
     item = _parse_file(path, kind)
     item["graph_id"] = graph_id
@@ -510,8 +560,71 @@ def delete_item(
     graph_id: str = DEFAULT_GRAPH_ID,
 ) -> bool:
     item_id = _safe_id(item_id)
+    if kind == "node":
+        shared = load_shared_nodes(graph_id)
+        if item_id in shared:
+            if _find_path("node", item_id, graph_id):
+                raise ValueError("Конфликт локальной и общей вершины; исправьте shared_nodes.yaml вручную")
+            del shared[item_id]
+            _save_shared_nodes(graph_id, shared)
+            return True
+        for other in [DEFAULT_GRAPH_ID, *(p.name for p in GRAPHS_DIR.glob("*") if (p / "graph.yaml").is_file())]:
+            if other != graph_id and load_shared_nodes(other).get(item_id) == graph_id:
+                raise ValueError(f"Вершина используется в графе {other}; сначала уберите общую ссылку")
     path = _find_path(kind, item_id, graph_id)
     if path is None:
         return False
     path.unlink()
     return True
+
+
+# A shared node has one authoritative Markdown file. Other maps store references only.
+def _shared_path(graph_id):
+    return _graph_directories(graph_id)[0].parent / "shared_nodes.yaml"
+
+
+def load_shared_nodes(graph_id=DEFAULT_GRAPH_ID):
+    path = _shared_path(graph_id)
+    if not path.exists():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"Не удалось прочитать общие вершины: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("shared_nodes.yaml должен содержать словарь ID: исходный граф")
+    return {_safe_id(k): _safe_graph_id(v) for k, v in data.items()}
+
+
+def _save_shared_nodes(graph_id, data):
+    path = _shared_path(graph_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        yaml.safe_dump(data, handle, allow_unicode=True, sort_keys=True)
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def get_local_node(graph_id, item_id):
+    path = _find_path("node", _safe_id(item_id), graph_id)
+    return _parse_file(path, "node") if path else None
+
+
+def share_node(graph_id, owner, item_id):
+    if not isinstance(owner, str) or not owner.strip():
+        raise ValueError("Укажите исходный граф")
+    graph_id, owner = _safe_graph_id(graph_id), _safe_graph_id(owner)
+    item_id = _safe_id(item_id)
+    if graph_id == owner:
+        raise ValueError("Выберите другой граф")
+    if not get_local_node(owner, item_id):
+        raise ValueError("Исходная локальная вершина не найдена")
+    if get_item("node", item_id, graph_id) is not None or item_id in load_shared_nodes(graph_id):
+        raise ValueError("В этом графе такой ID уже используется")
+    shared = load_shared_nodes(graph_id)
+    shared[item_id] = owner
+    _save_shared_nodes(graph_id, shared)
+    return {"id": item_id, "shared_from": owner}

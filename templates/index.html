@@ -15,7 +15,7 @@
     <div class="brand-mark">PG</div>
     <div class="brand-copy">
       <strong>Physics Graph</strong>
-      <span>локальная база физических знаний · v0.4.1</span>
+      <span>локальная база физических знаний · v0.5</span>
     </div>
     <div class="topbar-right">
       <label class="graph-select-wrap" for="graphSelect"><span>ГРАФ</span>
@@ -75,9 +75,22 @@
           <div class="stat"><strong id="relationCount">—</strong><span>связей</span></div>
           <div class="stat"><strong id="cycleCount">—</strong><span>циклов</span></div>
         </div>
+        <label class="field-label" for="strictDiagnostics">Режим диагностики</label>
+        <select id="strictDiagnostics" class="text-input"><option value="normal">Обычный</option><option value="strict">Строгий (научная полнота)</option></select>
         <div id="validationReport" class="validation-report"></div>
       </section>
 
+      <section class="panel">
+        <h2>Логика вывода</h2>
+        <p class="muted small">Проверка достижимости по всем необходимым предпосылкам.</p>
+        <button class="button button-secondary full-width" id="openLogic" type="button">Проверить достижимость</button>
+        <h2 style="margin-top:14px">Общие вершины</h2>
+        <p class="muted small">Подключить утверждение из другого графа без копирования.</p>
+        <select id="sharedOwner" class="text-input" aria-label="Исходный граф"></select>
+        <select id="sharedNode" class="text-input" aria-label="Исходная вершина"></select>
+        <button class="button button-quiet full-width" id="addShared" type="button">Подключить вершину</button>
+        <p id="sharedStatus" class="field-help" aria-live="polite"></p>
+      </section>
       <section class="panel">
         <h2>Легенда</h2>
         <div class="legend-item"><span class="legend-shape shape-equation"></span> Формула / уравнение</div>
@@ -165,6 +178,14 @@
           <label class="field-label" for="nodeReferences">Источники (JSON или строки)</label>
           <textarea class="text-area compact" id="nodeReferences" placeholder='[{"title":"Источник", "locator":"§ 2"}]'></textarea>
 
+          <label class="field-label" for="nodeFormula">Формула (Markdown + LaTeX)</label>
+          <textarea class="text-area compact" id="nodeFormula"></textarea>
+          <label class="field-label" for="nodeNotation">Обозначения</label>
+          <textarea class="text-area compact" id="nodeNotation"></textarea>
+          <label class="field-label" for="nodePhysicalMeaning">Физический смысл</label>
+          <textarea class="text-area compact" id="nodePhysicalMeaning"></textarea>
+          <label class="field-label" for="nodeApplicability">Условия применимости</label>
+          <textarea class="text-area compact" id="nodeApplicability"></textarea>
           <label class="field-label" for="nodeBody">Содержание <span class="muted">(Markdown + LaTeX)</span></label>
           <textarea class="text-area tall" id="nodeBody" placeholder="## Формула&#10;&#10;\[ H = \sum_i p_i \dot q_i - L \]&#10;&#10;## Физический смысл&#10;..."></textarea>
           <button class="button button-primary full-width" type="submit">Сохранить вершину</button>
@@ -220,6 +241,7 @@
           <label class="field-label" for="relationSteps">Структурированные шаги вывода (JSON или строки)</label>
           <textarea class="text-area compact" id="relationSteps" placeholder='[{"id":"step-1", "title":"Шаг 1", "body":"Markdown + LaTeX"}]'></textarea>
 
+          <p class="field-help">В каждом шаге можно указать depends_on: список ID предыдущих шагов (пустой список — независимый шаг), justification: обоснование. Без depends_on шаги последовательны.</p>
           <label class="field-label" for="relationReferences">Источники (JSON или строки)</label>
           <textarea class="text-area compact" id="relationReferences" placeholder='[{"title":"Источник", "locator":"§ 2"}]'></textarea>
 
@@ -254,6 +276,18 @@
     </section>
   </div>
 
+  <div class="modal-backdrop" id="logicModal" hidden>
+    <section class="modal-card logic-card" role="dialog" aria-modal="true" aria-labelledby="logicTitle">
+      <div class="modal-heading"><div><span class="eyebrow">AND / OR</span><h2 id="logicTitle">Достижимость утверждений</h2></div><button class="icon-button" id="closeLogic" aria-label="Закрыть">×</button></div>
+      <p class="muted small">Выбери утверждения, считающиеся исходными. Все входы одной связи обязательны; разные связи могут быть альтернативами. Это проверка модели, а не истинности формул.</p>
+      <label class="field-label" for="logicSeeds">Исходные утверждения (Ctrl/Cmd для нескольких)</label>
+      <select class="text-input multi-select" id="logicSeeds" multiple></select>
+      <button class="button button-quiet" id="seedPostulates">Выбрать постулаты и определения</button>
+      <details class="logic-conditions"><summary>Допустить условия конкретных связей</summary><div id="logicConditions"></div></details>
+      <button class="button button-primary full-width" id="runLogic">Вычислить</button>
+      <div id="logicResult" aria-live="polite"></div>
+    </section>
+  </div>
   <div class="reader-overlay" id="readerOverlay" hidden>
     <header class="reader-header">
       <button class="button button-quiet reader-back" id="readerBack" type="button">← К графу</button>

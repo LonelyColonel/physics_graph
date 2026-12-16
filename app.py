@@ -13,19 +13,21 @@ mimetypes.add_type("text/javascript", ".mjs")
 try:
     # Supports the nested package layout used by some existing checkouts.
     from physics_graph.physics_graph.compiler import compile_graph
+    from physics_graph.logic import infer, requires_acceptance
     from physics_graph.physics_graph.render import render_markdown
     from physics_graph.physics_graph.storage import (
         create_graph, delete_item, get_item, list_graphs,
         load_items, list_layouts, load_layout, reset_layout, save_item, save_layout,
-        validate_payload,
+        validate_payload, share_node, step_graph,
     )
 except ModuleNotFoundError:
     from physics_graph.compiler import compile_graph
+    from physics_graph.logic import infer, requires_acceptance
     from physics_graph.render import render_markdown
     from physics_graph.storage import (
         create_graph, delete_item, get_item, list_graphs,
         load_items, list_layouts, load_layout, reset_layout, save_item, save_layout,
-        validate_payload,
+        validate_payload, share_node, step_graph,
     )
 
 app = Flask(__name__)
@@ -66,6 +68,41 @@ def api_graph():
         return jsonify(compiled)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
+
+
+@app.get("/api/logic/options")
+def api_logic_options():
+    try:
+        nodes, relations, errors = load_items(_requested_graph_id())
+        if errors:
+            raise ValueError("Сначала исправьте ошибки чтения графа")
+        return jsonify({"nodes": [{"id": n["id"], "title": n["title"], "type": n["type"]} for n in nodes],
+                        "conditions": [{"id": r["id"], "title": r["title"], "type": r["relation_type"], "status": r["logical_status"], "conditions": r["conditions"], "assumptions": r["assumptions"]} for r in relations if requires_acceptance(r)]})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.post("/api/logic/infer")
+def api_logic_infer():
+    try:
+        nodes, relations, errors = load_items(_requested_graph_id())
+        if compile_graph(nodes, relations, errors)["report"]["errors"]:
+            raise ValueError("Сначала исправьте структурные ошибки графа")
+        payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            raise ValueError("Ожидается объект JSON")
+        return jsonify(infer(nodes, relations, payload.get("seeds", []), payload.get("accepted", [])))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.post("/api/shared")
+def api_share_node():
+    try:
+        payload = request.get_json(silent=True) or {}
+        return jsonify(share_node(_requested_graph_id(), payload.get("owner"), payload.get("id"))), 201
+    except (ValueError, AttributeError) as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.get("/api/layouts")
@@ -116,6 +153,9 @@ def api_get_item(kind: str, item_id: str):
     if item is None:
         return jsonify({"error": "Объект не найден"}), 404
     item["html"] = render_markdown(item["body"])
+    item["field_html"] = {key: render_markdown(item[key]) for key in ("formula", "notation", "physical_meaning", "applicability") if item.get(key)}
+    item["justification_html"] = [render_markdown(step["justification"]) if step.get("justification") else "" for step in item.get("steps", [])]
+    item["step_graph"] = step_graph(item.get("steps", []))
     item["step_html"] = [render_markdown(step["body"]) for step in item.get("steps", [])]
     item["assumption_html"] = [render_markdown(a["text"]) for a in item.get("assumptions", [])]
     return jsonify(item)

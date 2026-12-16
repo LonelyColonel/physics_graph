@@ -108,27 +108,36 @@ function showFormMessage(id, message, isError = false) {
   el.className = isError ? "form-message error" : "form-message";
 }
 
+let lastReport = null;
 function updateReport(report) {
+  lastReport = report;
   $("nodeCount").textContent = report.node_count;
   $("relationCount").textContent = report.relation_count;
-  $("cycleCount").textContent = report.cycle_count_sample;
+  $("cycleCount").textContent = report.cycle_count_sample + (report.cycles_truncated ? "+" : "");
   const errors = report.errors || [];
   $("compileStatus").textContent = errors.length ? "ЕСТЬ ОШИБКИ" : "СОБРАНО";
   $("compileStatus").style.color = errors.length ? "#ef7c83" : "#4fc69a";
-
-  let html = errors.length
-    ? errors.map(error => `<div class="report-error">• ${escapeHtml(error)}</div>`).join("")
-    : "<div>Ошибок структуры не обнаружено.</div>";
-  if ((report.isolated_nodes || []).length) {
-    html += `<div class="report-note">Изолированные вершины: ${report.isolated_nodes.map(escapeHtml).join(", ")}</div>`;
-  }
-  if (report.cycle_count_sample) {
-    html += `<div class="report-note">${escapeHtml(report.note || "В графе есть циклы.")}</div>`;
-  }
-  for (const check of report.logical_checks || []) {
-    html += `<div class="report-note">${escapeHtml(check.message || check.code || "Логическая проверка")}</div>`;
-  }
+  const strict = $("strictDiagnostics").value === "strict";
+  const checks = [...(report.logical_checks || []), ...(strict ? (report.strict_checks || []) : [])];
+  const grouped = (values) => {
+    const groups = new Map();
+    for (const check of values) {
+      if (!groups.has(check.code)) groups.set(check.code, {message: check.message, objects: new Map()});
+      const group = groups.get(check.code);
+      for (const id of check.relation_ids || (check.relation_id ? [check.relation_id] : [])) group.objects.set(`r:${id}`, ["relation", id]);
+      if (check.node_id) group.objects.set(`n:${check.node_id}`, ["node", check.node_id]);
+    }
+    return [...groups.values()].map(g => `<details class="diagnostic-group"><summary>${escapeHtml(g.message)} (${g.objects.size})</summary><div>${[...g.objects.values()].map(([kind,id]) => itemLink(kind,id)).join("")}</div></details>`).join("");
+  };
+  const warnings = checks.filter(c => c.level === "warning" && c.code !== "missing_assumptions");
+  const info = checks.filter(c => !warnings.includes(c));
+  let html = errors.length ? `<details open><summary class="report-error">Ошибки: ${errors.length}</summary>${errors.map(e => `<div class="report-error">${escapeHtml(e)}</div>`).join("")}</details>` : "<div>Структурных ошибок: 0</div>";
+  if (warnings.length) html += `<details><summary class="report-note">Логические предупреждения: ${warnings.length}</summary>${grouped(warnings)}</details>`;
+  if (info.length) html += `<details ${strict ? "open" : ""}><summary>Рекомендации: ${info.length}</summary>${grouped(info)}</details>`;
+  if (report.isolated_nodes?.length) html += `<details><summary>Изолированные вершины: ${report.isolated_nodes.length}</summary>${report.isolated_nodes.map(id => itemLink("node",id)).join("")}</details>`;
+  if (report.cycle_count_sample) html += `<details><summary>Циклы (допустимы)</summary>${escapeHtml(report.note)}</details>`;
   $("validationReport").innerHTML = html;
+  bindGraphLinks($("validationReport"));
 }
 
 function wrapLabel(title, width = 170) {
@@ -277,6 +286,7 @@ function makeGraph(elements) {
         }
       },
       { selector: "node:selected", style: { "border-width": 3, "border-color": "#ffffff", "overlay-opacity": 0.12, "overlay-color": "#8ab7ff" } },
+      { selector: "node[?shared_from]", style: { "border-width": 3, "border-color": "#70d6cf", "border-style": "dashed" } },
       { selector: ".pinned", style: { "border-width": 3, "border-style": "double" } },
       { selector: ".faded", style: { opacity: 0.12 } }
     ]
@@ -384,10 +394,11 @@ async function loadGraph() {
     }
     filter.value = disciplines.includes(old) ? old : "";
 
-    updateReport(data.report);
     makeGraph(data.elements);
+    updateReport(data.report);
     if (recovered || cy.nodes().some(node => !currentLayout.nodes[node.id()]) || Object.keys(currentLayout.nodes).some(id => !cy.getElementById(id).length)) scheduleLayoutSave();
     populateNodeSelectors();
+    await refreshSharedOptions().catch(error => { $("sharedStatus").textContent=error.message; });
     $("graphTitle").textContent = currentGraphName;
     $("emptyGraphState").hidden = data.report.node_count !== 0 || data.report.relation_count !== 0;
     // A relation cannot be created until at least one vertex exists.
@@ -620,15 +631,17 @@ function objectMeta(item) {
   } else {
     metadata = `Предпосылки: ${(item.sources || []).length} · Результаты: ${(item.targets || []).length} · Шаги: ${(item.steps || item.derivation_steps || []).length} · Статус: ${escapeHtml(item.logical_status || "proposed")} · Условия: ${escapeHtml((item.conditions || []).join("; ") || "не указаны")}`;
   }
+  if (item.shared_from) metadata += ` · Общая вершина из ${escapeHtml(item.shared_from)} (редактируется в исходной карте)`;
   return { kindLabel, typeLabel, metadata };
 }
 
 function structuredSummary(item) {
   const assumptions = (item.assumptions || []).map((a, i) => `<li><div class="field-help">${escapeHtml(a.kind)} · ${escapeHtml(a.status || "stated")}</div>${item.assumption_html?.[i] || escapeHtml(a.text)}</li>`);
-  const steps = (item.steps || item.derivation_steps || []).map((step, i) => `<section class="structured-step"><h3>${escapeHtml(step.title || `Шаг ${i + 1}`)}</h3>${item.step_html?.[i] || `<pre>${escapeHtml(step.body || step.text)}</pre>`}</section>`);
-  const refs = (item.references || []).map(ref => `<li><strong>${escapeHtml(ref.title)}</strong>${ref.locator ? ` · ${escapeHtml(ref.locator)}` : ""}${ref.id ? ` · ${escapeHtml(ref.id)}` : ""}${ref.url ? `<div>${escapeHtml(ref.url)}</div>` : ""}${ref.note ? `<div>${escapeHtml(ref.note)}</div>` : ""}</li>`);
+  const steps = (item.steps || item.derivation_steps || []).map((step, i) => `<section class="structured-step" data-step-id="${escapeHtml(step.id)}"><h3>${escapeHtml(step.title || `Шаг ${i + 1}`)}</h3>${item.step_html?.[i] || `<pre>${escapeHtml(step.body || step.text)}</pre>`}${step.justification ? `<h4>Обоснование</h4>${item.justification_html?.[i] || escapeHtml(step.justification)}` : ""}</section>`);
+  const refs = (item.references || []).map(ref => `<li><strong>${escapeHtml(ref.title)}</strong>${ref.locator ? ` · ${escapeHtml(ref.locator)}` : ""}${ref.id ? ` · ${escapeHtml(ref.id)}` : ""}${ref.url ? `<div>${escapeHtml(ref.url)}</div>` : ""}${ref.note ? `<div>${escapeHtml(ref.note)}</div>` : ""}${[ ["Том",ref.volume], ["Издание",ref.edition], ["Глава",ref.chapter], ["§",ref.section], ["Стр.",ref.page], ["Формула",ref.equation] ].filter(x=>x[1]).map(x=>`<div>${x[0]}: ${escapeHtml(x[1])}</div>`).join("")}</li>`);
   const list = (title, values) => values.length ? `<div class="structured-group"><h3>${title}</h3><ul>${values.join("")}</ul></div>` : "";
-  const content = list("Предположения", assumptions) + (steps.length ? `<div class="structured-group"><h2>Шаги вывода</h2>${steps.join("")}</div>` : "") + list("Источники", refs);
+  const fields = [["formula","Формула"],["notation","Обозначения"],["physical_meaning","Физический смысл"],["applicability","Условия применимости"]].filter(([key])=>item[key]).map(([key,title])=>`<section class="structured-group"><h2>${title}</h2>${item.field_html?.[key] || escapeHtml(item[key])}</section>`).join("");
+  const content = fields + list("Предположения", assumptions) + (steps.length ? `<div class="structured-group"><h2>Шаги вывода</h2>${steps.join("")}</div>` : "") + list("Источники", refs);
   return content ? `<div class="structured-summary tex2jax_ignore">${content}</div>` : "";
 }
 
@@ -667,6 +680,8 @@ function renderDetails(item) {
   `;
 
   $("openReaderButton").addEventListener("click", () => openReader(item));
+  $("editSelected").disabled = Boolean(item.shared_from);
+  if (item.shared_from) $("deleteSelected").textContent = "Убрать ссылку";
   $("editSelected").addEventListener("click", () => {
     if (item.kind === "node") openNodeEditor(item);
     else openRelationEditor(item);
@@ -683,9 +698,12 @@ function renderReader(item) {
   $("readerSubtitle").textContent = `${item.id}  ·  ${metadata}`;
   const body = $("readerBody");
   if (window.MathJax?.typesetClear) window.MathJax.typesetClear([body]);
-  body.innerHTML = structuredSummary(item) + (item.html || `<pre>${escapeHtml(item.body || "")}</pre>`);
+  destroyStepGraph();
+  body.innerHTML = (item.step_graph?.nodes?.length ? `<details class="step-map"><summary>Внутренний граф вывода (${item.step_graph.nodes.length} шагов)</summary><div class="step-canvas"></div><p class="field-help">Нажми на шаг, чтобы перейти к формуле и обоснованию.</p></details>` : "") + structuredSummary(item) + (item.html || `<pre>${escapeHtml(item.body || "")}</pre>`);
   $("readerLinks").innerHTML = relatedLinks(item) || '<p class="muted">Пока нет связанных объектов.</p>';
   bindGraphLinks($("readerLinks"));
+  $("readerEdit").disabled = Boolean(item.shared_from);
+  if (item.step_graph?.nodes?.length) mountStepGraph(body, item.step_graph);
   $("readerEdit").onclick = () => {
     closeReader();
     if (item.kind === "node") openNodeEditor(item);
@@ -704,6 +722,7 @@ function openReader(item = currentItem) {
 }
 
 function closeReader() {
+  destroyStepGraph();
   $("readerOverlay").hidden = true;
   document.body.classList.remove("reader-active");
   readerOpen = false;
@@ -737,6 +756,7 @@ function openNodeEditor(item = null) {
   $("nodeDiscipline").value = item?.discipline || "classical_mechanics";
   $("nodeTags").value = (item?.tags || []).join(", ");
   $("nodeReferences").value = JSON.stringify(item?.references || [], null, 2);
+  for (const [key,id] of nodeFields) $(id).value = item?.[key] || "";
   $("nodeBody").value = item?.body || "";
   $("nodeMessage").textContent = "";
   $("nodeMessage").className = "form-message";
@@ -768,7 +788,7 @@ function openRelationEditor(item = null) {
 }
 
 async function deleteSelected(item) {
-  if (!confirm(`Удалить объект «${item.title}»? Файл Markdown будет удалён.`)) return;
+  if (!confirm(item.shared_from ? `Убрать ссылку на «${item.title}»? Исходный файл сохранится.` : `Удалить объект «${item.title}»? Файл Markdown будет удалён.`)) return;
   await exclusive(async () => {
   try {
     await api(graphUrl(`/api/item/${item.kind}/${encodeURIComponent(item.id)}`), { method: "DELETE" });
@@ -840,6 +860,7 @@ $("nodeForm").addEventListener("submit", async event => {
     discipline: $("nodeDiscipline").value.trim(),
     tags: $("nodeTags").value.split(",").map(value => value.trim()).filter(Boolean),
     references: readStructured("nodeReferences"),
+    ...Object.fromEntries(nodeFields.map(([key,id])=>[key,$(id).value])),
     body: $("nodeBody").value
   };
     const saved = await api(graphUrl("/api/item/node"), { method: "POST", body: JSON.stringify(payload) });
@@ -976,9 +997,84 @@ $("readerBack").addEventListener("click", closeReader);
 $("readerClose").addEventListener("click", closeReader);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
-    if (!$("newGraphModal").hidden) closeNewGraphModal();
+    if (!$("logicModal").hidden) $("logicModal").hidden = true;
+    else if (!$("newGraphModal").hidden) closeNewGraphModal();
     else if (readerOpen) closeReader();
   }
+});
+
+const nodeFields = [["formula","nodeFormula"],["notation","nodeNotation"],["physical_meaning","nodePhysicalMeaning"],["applicability","nodeApplicability"]];
+let stepCy = null;
+function destroyStepGraph() { if (stepCy) { stepCy.destroy(); stepCy = null; } }
+function mountStepGraph(body, graph) {
+  const details = body.querySelector(".step-map");
+  details.addEventListener("toggle", () => {
+    if (!details.open || stepCy || !details.isConnected) return;
+    stepCy = cytoscape({container: details.querySelector(".step-canvas"),
+      elements: [...graph.nodes.map(n=>({data:{id:`step:${n.id}`,label:n.title,stepId:n.id}})), ...graph.edges.map((e,i)=>({data:{id:`edge:${i}`,source:`step:${e.source}`,target:`step:${e.target}`}}))],
+      layout:{name:"breadthfirst",directed:true,padding:25,spacingFactor:1.6},
+      style:[{selector:"node",style:{label:"data(label)","text-wrap":"wrap","text-max-width":130,"font-size":11,"color":"#fff","text-valign":"center","text-halign":"center",width:150,height:65,shape:"round-rectangle","background-color":"#326eb3"}}, {selector:"edge",style:{"target-arrow-shape":"triangle","target-arrow-color":"#a0b7d6","line-color":"#7085a6","curve-style":"bezier",width:2}}]});
+    stepCy.on("tap","node",ev=>{ [...body.querySelectorAll("[data-step-id]")].find(el=>el.dataset.stepId===ev.target.data("stepId"))?.scrollIntoView({block:"start",behavior:"smooth"}); });
+  });
+}
+$("strictDiagnostics").addEventListener("change",()=>lastReport && updateReport(lastReport));
+let sharedSerial = 0;
+async function refreshSharedOptions() {
+  const graphs = await api("/api/graphs");
+  const select = $("sharedOwner"), old = select.value;
+  select.replaceChildren(...graphs.filter(g=>g.id!==currentGraphId).map(g=>new Option(g.name,g.id)));
+  if ([...select.options].some(o=>o.value===old)) select.value=old;
+  await loadSharedCandidates();
+}
+async function loadSharedCandidates() {
+  const serial = ++sharedSerial, owner = $("sharedOwner").value, target = currentGraphId;
+  $("sharedNode").replaceChildren(); $("addShared").disabled = true;
+  if (!owner) return;
+  try {
+    const data = await api(`/api/graph?graph_id=${encodeURIComponent(owner)}`);
+    if (serial!==sharedSerial || target!==currentGraphId) return;
+    const existing = new Set(cachedNodes.map(n=>n.id));
+    const nodes = data.elements.map(e=>e.data).filter(d=>d.kind==="node" && !d.shared_from && !existing.has(d.object_id));
+    $("sharedNode").replaceChildren(...nodes.map(n=>new Option(n.label,n.object_id)));
+    $("addShared").disabled = !nodes.length;
+  } catch(e) { if(serial===sharedSerial) $("sharedStatus").textContent=e.message; }
+}
+$("sharedOwner").addEventListener("change",loadSharedCandidates);
+$("addShared").addEventListener("click",()=>exclusive(async()=>{
+  const owner=$("sharedOwner").value,id=$("sharedNode").value;
+  if(!id) return;
+  try { await api(graphUrl("/api/shared"),{method:"POST",body:JSON.stringify({owner,id})}); await loadGraph(); await loadGraphList(currentGraphId); await openItem("node",id); $("sharedStatus").textContent="Вершина подключена"; }
+  catch(e) { $("sharedStatus").textContent=e.message; }
+}));
+let logicOptions = null, logicGraph = null;
+$("openLogic").addEventListener("click",async()=>{
+  const graph=currentGraphId;
+  $("logicModal").hidden=false; $("logicResult").textContent="Загрузка…"; $("runLogic").disabled=true;
+  try {
+    const options=await api(graphUrl("/api/logic/options"));
+    if(graph!==currentGraphId || $("logicModal").hidden) return;
+    logicOptions=options; logicGraph=graph;
+    $("logicSeeds").replaceChildren(...options.nodes.map(n=>new Option(n.title,n.id)));
+    if(currentSelection?.kind==="node") for(const o of $("logicSeeds").options) o.selected=o.value===currentSelection.id;
+    $("logicConditions").innerHTML=options.conditions.map(r=>`<label class="logic-condition"><input type="checkbox" value="${escapeHtml(r.id)}"><span>${escapeHtml(r.title)} (${escapeHtml(r.type)})<small>${escapeHtml([...r.conditions,...r.assumptions.map(a=>a.text)].join("; ") || "Требует явного допущения")}</small></span></label>`).join("") || "Нет условных связей";
+    $("logicResult").textContent=""; $("runLogic").disabled=false;
+  } catch(e) { $("logicResult").textContent=e.message; }
+});
+$("closeLogic").addEventListener("click",()=>{$("logicModal").hidden=true;});
+$("seedPostulates").addEventListener("click",()=>{const ids=new Set((logicOptions?.nodes||[]).filter(n=>["definition","postulate"].includes(n.type)).map(n=>n.id));for(const o of $("logicSeeds").options)o.selected=ids.has(o.value);});
+$("runLogic").addEventListener("click",async()=>{
+  if(logicGraph!==currentGraphId) return;
+  $("runLogic").disabled=true;
+  const graph=currentGraphId;
+  try {
+    const result=await api(graphUrl("/api/logic/infer"),{method:"POST",body:JSON.stringify({seeds:selectedValues($("logicSeeds")),accepted:[...$("logicConditions").querySelectorAll("input:checked")].map(n=>n.value)})});
+    if(graph!==currentGraphId || $("logicModal").hidden)return;
+    const derived=result.derived.map(id=>`<div class="route-card">${itemLink("node",id)}<small>Доступные связи (не обязательно независимые доказательства)</small>${(result.alternatives[id]||[]).map(r=>itemLink("relation",r)).join("")}</div>`).join("");
+    const trace=result.trace.map(t=>`<div class="route-card">${t.sources.map(id=>itemLink("node",id)).join("")}${itemLink("relation",t.relation_id)} → ${t.new_targets.map(id=>itemLink("node",id)).join("")}</div>`).join("");
+    const blocked=result.blocked.map(r=>`<div class="route-card">${itemLink("relation",r.relation_id)}${r.missing.length?`<small>Не хватает:</small>${r.missing.map(id=>itemLink("node",id)).join("")}`:""}${r.requires_acceptance?"<small>Условия не приняты</small>":""}</div>`).join("");
+    $("logicResult").innerHTML=`<h3>Получено новых утверждений: ${result.derived.length}</h3>${derived||"Нет новых утверждений"}<details><summary>Порядок получения (${result.trace.length})</summary>${trace}</details><details><summary>Недоступные связи (${result.blocked.length})</summary>${blocked}</details><p class="field-help">${escapeHtml(result.note)}</p>`;
+    $("logicResult").querySelectorAll(".graph-link").forEach(b=>b.onclick=()=>{$("logicModal").hidden=true;openItem(b.dataset.kind,b.dataset.id);});
+  }catch(e){$("logicResult").textContent=e.message;}finally{$("runLogic").disabled=false;}
 });
 
 async function initialize() {

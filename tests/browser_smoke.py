@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from physics_graph import storage
 from physics_graph.compiler import compile_graph
 from physics_graph.render import render_markdown
+from physics_graph.logic import infer, requires_acceptance
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +49,7 @@ def run():
             threading.Thread(target=server.serve_forever, daemon=True).start()
             origin = f'http://127.0.0.1:{server.server_port}'
         else:
-            origin = 'http://127.0.0.1:5000'
+            origin = 'https://physics-graph.test'
         try:
             with sync_playwright() as pw:
                 path = os.environ.get('CHROMIUM_PATH') or shutil.which('chromium')
@@ -81,12 +82,21 @@ def run():
                                 else: result = storage.load_layout(g,name)
                             elif path == '/api/graph':
                                 result = compile_graph(*storage.load_items(g)); result['graph_id']=g
+                            elif path == '/api/shared': result = storage.share_node(g,payload['owner'],payload['id'])
+                            elif path == '/api/logic/options':
+                                n,r,_=storage.load_items(g)
+                                result={'nodes':[{'id':x['id'],'title':x['title'],'type':x['type']} for x in n], 'conditions':[x for x in r if requires_acceptance(x)]}
+                            elif path == '/api/logic/infer':
+                                n,r,_=storage.load_items(g); result=infer(n,r,payload['seeds'],payload['accepted'])
                             elif path.startswith('/api/item/'):
                                 parts=path.split('/'); kind=parts[3]
                                 if method == 'POST': result=storage.save_item(kind,storage.validate_payload(kind,payload),g)
                                 else:
                                     result=storage.get_item(kind,unquote(parts[4]),g)
                                     result['html']=render_markdown(result['body'])
+                                    result['field_html']={k:render_markdown(result[k]) for k in ('formula','notation','physical_meaning','applicability') if result.get(k)}
+                                    result['step_graph']=storage.step_graph(result.get('steps',[]))
+                                    result['justification_html']=[render_markdown(x['justification']) if x.get('justification') else '' for x in result.get('steps',[])]
                                     result['step_html']=[render_markdown(x['body']) for x in result.get('steps',[])]
                                     result['assumption_html']=[render_markdown(x['text']) for x in result.get('assumptions',[])]
                             else: raise ValueError(path)
@@ -143,6 +153,31 @@ def run():
                 page.wait_for_function("document.querySelector('#itemDetails .detail-title')?.textContent === 'R edited'")
                 stored=storage.get_item('relation','r')
                 for key in ('steps','references','assumptions'): assert stored[key]==data[key], (key,stored[key])
+                # v0.5: diagnostic groups, logical reachability, nested graph, shared node.
+                page.locator('#strictDiagnostics').select_option('strict')
+                assert 'Рекомендации' in page.locator('#validationReport').inner_text()
+                page.locator('#openLogic').click()
+                page.locator('#logicSeeds option[value=a]').wait_for(state='attached')
+                page.locator('#logicSeeds').select_option(['a'])
+                page.locator('#runLogic').click()
+                page.locator('#logicResult h3').wait_for()
+                assert '0' in page.locator('#logicResult h3').inner_text()
+                page.locator('.logic-conditions summary').click()
+                page.locator('#logicConditions input[value=r]').check()
+                page.locator('#runLogic').click()
+                page.wait_for_function("document.querySelector('#logicResult h3')?.textContent.includes('1')")
+                page.locator('#closeLogic').click()
+                opened('relation','r'); page.locator('#openReaderButton').click()
+                page.locator('#readerBody .step-map summary').click()
+                page.wait_for_function("!!document.querySelector('.step-canvas')._cyreg?.cy")
+                page.locator('#readerBack').click()
+                page.locator('#graphSelect').select_option('empty'); ready()
+                page.locator('#sharedOwner').select_option('main')
+                page.locator('#sharedNode').select_option('a')
+                page.locator('#addShared').click(); ready()
+                page.wait_for_function("document.querySelector('#itemDetails .detail-title')?.textContent === 'A'")
+                assert storage.get_item('node','a','empty')['shared_from']=='main'
+                assert page.locator('#editSelected').is_disabled()
                 assert not errors, errors
                 print('PASS: layout restoration, filters, drag event autosave, pinning, auto-layout, named layouts, reset, graph switch, full-screen math, structured edit round trip')
                 browser.close()

@@ -90,6 +90,19 @@ class LayoutApiTests(unittest.TestCase):
         self.assertEqual(item["assumptions"][0]["kind"], "physical")
         self.assertEqual(item["references"][0]["locator"], "§1")
 
+    def test_logic_and_shared_api(self):
+        for id in ('a','b','c'):
+            self.client.post('/api/item/node',json={'id':id,'title':id,'formula':'$x$'})
+        self.client.post('/api/item/relation',json={'id':'r','title':'R','sources':['a','b'],'targets':['c']})
+        self.assertEqual(self.client.post('/api/logic/infer',json={'seeds':['a']}).json['derived'],[])
+        self.assertEqual(self.client.post('/api/logic/infer',json={'seeds':['a','b']}).json['derived'],['c'])
+        self.assertEqual(self.client.get('/api/logic/options').status_code,200)
+        self.client.post('/api/graphs',json={'id':'fields','name':'Fields'})
+        self.assertEqual(self.client.post('/api/shared?graph_id=fields',json={'id':'a','owner':'main'}).status_code,201)
+        self.assertEqual(self.client.get('/api/item/node/a?graph_id=fields').json['shared_from'],'main')
+        self.assertIn('class="math"',self.client.get('/api/item/node/a?graph_id=fields').json['field_html']['formula'])
+        self.assertEqual(self.client.post('/api/item/node?graph_id=fields',json={'id':'a','title':'Overwrite'}).status_code,400)
+
 
 if __name__ == "__main__":
     unittest.main()

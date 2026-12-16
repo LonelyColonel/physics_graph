@@ -143,6 +143,34 @@ class GraphStorageTests(unittest.TestCase):
                 "steps": [{"id": "same", "body": "one"}, {"id": "same", "body": "two"}],
             })
 
+    def test_shared_node_tracks_owner_and_preserves_original(self):
+        storage.create_graph('fields','Fields')
+        storage.save_item('node', storage.validate_payload('node', {'id':'action','title':'Action','formula':r'$S$'}))
+        storage.share_node('fields','main','action')
+        self.assertEqual(storage.get_item('node','action','fields')['shared_from'],'main')
+        storage.save_item('node', storage.validate_payload('node', {'id':'action','title':'Revised','formula':r'$S=1$'}))
+        self.assertEqual(storage.get_item('node','action','fields')['title'],'Revised')
+        self.assertEqual(storage.load_items('fields')[0][0]['formula'],r'$S=1$')
+        with self.assertRaises(ValueError): storage.delete_item('node','action','main')
+        with self.assertRaises(ValueError): storage.save_item('node', {'id':'action','title':'Copy'},'fields')
+        self.assertTrue(storage.delete_item('node','action','fields'))
+        self.assertIsNotNone(storage.get_item('node','action','main'))
+
+    def test_shared_references_reject_collision_and_chain(self):
+        storage.create_graph('fields','Fields')
+        storage.create_graph('quantum','Quantum')
+        storage.save_item('node', {'id':'action','title':'Action'})
+        storage.share_node('fields','main','action')
+        with self.assertRaises(ValueError): storage.share_node('fields','main','action')
+        with self.assertRaises(ValueError): storage.share_node('quantum','fields','action')
+        with self.assertRaises(ValueError): storage.share_node('quantum','main','missing')
+
+    def test_scientific_node_and_reference_fields_round_trip(self):
+        payload={'id':'a','title':'A','formula':r'$$x=1$$','notation':'x — variable','physical_meaning':'Meaning','applicability':'Condition', 'references':[{'title':'Book','edition':'3','volume':'I','section':'2','page':'10','equation':'2.1'}]}
+        storage.save_item('node',storage.validate_payload('node',payload))
+        loaded=storage.get_item('node','a')
+        for key in payload: self.assertEqual(loaded[key],payload[key])
+
 
 if __name__ == "__main__":
     unittest.main()
